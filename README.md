@@ -661,6 +661,8 @@ runs the official GFM 0.29 suite (`TestGFMConformance`); known gaps are listed
 in [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json)
 and fail the test if they go stale or a new miss appears.
 
+`bench` compares mdflow and goldmark on normalised HTML for the CommonMark and official GFM profiles (`TestGoldmarkCommonMarkDifferential`, `TestGoldmarkGFMDifferential`) and exposes matching `FuzzGoldmarkCommonMark` and `FuzzGoldmarkGFM` targets. Known goldmark HTML-dialect differences are canonicalised in the comparison; remaining disagreements must be listed in [`bench/testdata/goldmark-approved-diffs.json`](bench/testdata/goldmark-approved-diffs.json) or [`bench/testdata/goldmark-gfm-approved-diffs.json`](bench/testdata/goldmark-gfm-approved-diffs.json) with a reason.
+
 ## License
 
 MIT
