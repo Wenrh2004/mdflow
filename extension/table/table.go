@@ -179,7 +179,7 @@ func emitRow(s *parser.BlockState, row string, aligns []token.Align, header bool
 		s.Emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
 			Node:    token.CustomLeaf,
 			Tag:     tableCellTag,
-			Content: cell,
+			Content: unescapePipes(cell),
 			Align:   aligns[i],
 			Header:  header,
 		}})
@@ -213,6 +213,26 @@ func splitRow(dst []string, row string) []string {
 		}
 	}
 	return append(dst, strings.TrimSpace(row[start:]))
+}
+
+// unescapePipes drops the backslash from each escaped pipe so a cell can
+// contain "|" even inside a code span. GFM treats this as table syntax, not
+// as a CommonMark character escape, which would leave the backslash in code.
+func unescapePipes(s string) string {
+	if !strings.Contains(s, `\|`) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) && s[i+1] == '|' {
+			b.WriteByte('|')
+			i++
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // countCells counts the cells a row would split into, without allocating.
