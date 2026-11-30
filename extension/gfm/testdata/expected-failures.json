@@ -1,13 +1,5 @@
 [
   {
-    "markdown": "| f\\|oo  |\n| ------ |\n| b `\\|` az |\n| b **\\|** im |\n",
-    "html": "<table>\n<thead>\n<tr>\n<th>f|oo</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b <code>|</code> az</td>\n</tr>\n<tr>\n<td>b <strong>|</strong> im</td>\n</tr>\n</tbody>\n</table>\n",
-    "section": "Tables (extension)",
-    "start_line": 3374,
-    "example": 200,
-    "reason": "An escaped pipe inside a table cell code span is still emitted as a literal backslash."
-  },
-  {
     "markdown": "__foo, __bar__, baz__\n",
     "html": "<p><strong>foo, bar, baz</strong></p>\n",
     "section": "Emphasis and strong emphasis",

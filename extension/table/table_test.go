@@ -92,6 +92,18 @@ func TestTableEndsWhenNextLineStartsBlock(t *testing.T) {
 	}
 }
 
+// An escaped pipe is a table-level escape: it becomes a literal "|" even
+// inside a code span (official GFM 0.29 example 200, start_line 3374).
+func TestTableUnescapesPipeInsideInlineSpans(t *testing.T) {
+	got := newParser().HTML("| f\\|oo  |\n| ------ |\n| b `\\|` az |\n| b **\\|** im |\n")
+	want := "<table>\n<thead>\n<tr>\n<th>f|oo</th>\n</tr>\n</thead>\n" +
+		"<tbody>\n<tr>\n<td>b <code>|</code> az</td>\n</tr>\n" +
+		"<tr>\n<td>b <strong>|</strong> im</td>\n</tr>\n</tbody>\n</table>\n"
+	if got != want {
+		t.Errorf("HTML()\n got: %q\nwant: %q", got, want)
+	}
+}
+
 // Syntax without Output surfaces the structure but registers no markup: cells
 // still emit their text, never nothing.
 func TestSyntaxOnlyKeepsText(t *testing.T) {
