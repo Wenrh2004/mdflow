@@ -645,6 +645,12 @@ The suite pins the properties the design claims: chunked streaming is
 byte-identical to batch parsing at every chunk size; a middleware chain and the
 no-middleware fast path produce identical markup; a derived parser never mutates
 its parent; and a shared parser is race-free under 64 concurrent goroutines.
+The `bench` module also compares normalised HTML against goldmark on the
+CommonMark 0.31.2 examples; known disagreements live in
+`bench/testdata/goldmark-approved-diffs.json`.
+
+Before committing, run the `verify` skill in `.claude/skills/verify/`. The
+review contract is `REVIEW.md`, read from `master`.
 
 `TestCommonMarkConformance` pins CommonMark 0.31.2 at 652/652. The GFM module
 runs the official GFM 0.29 suite (`TestGFMConformance`); known gaps are listed
