@@ -103,7 +103,8 @@ func (tableRule) Open(s *parser.BlockState, in parser.Line) bool {
 
 // continueTable folds one more body row into the open table. It returns false
 // at the line that ends the table, having closed the leaf first so the rule
-// loop then sees a clean slate.
+// loop then sees a clean slate. A non-blank line is still a row unless it
+// starts another block; a missing pipe is not enough to end the table.
 func continueTable(s *parser.BlockState, in parser.Line) bool {
 	line := in.Text
 	if s.AccumulatorTag() != tableTag {
@@ -112,7 +113,7 @@ func continueTable(s *parser.BlockState, in parser.Line) bool {
 	if parser.IsBlank(line) {
 		return false // blankRule closes it
 	}
-	if !strings.ContainsRune(line, '|') {
+	if s.StartsBlock(in) {
 		s.CloseLeaf()
 		return false
 	}

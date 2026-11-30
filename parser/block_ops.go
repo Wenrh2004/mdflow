@@ -261,9 +261,20 @@ func (s *BlockState) StartLiteral(tag token.Tag) {
 	lf.literal = true
 }
 
+// StartsBlock reports whether line would open a new block rather than continue
+// the open leaf. A continuation calls it to decide whether a line still belongs
+// to a multi-line leaf — a table row with no pipe — or should close that leaf so
+// the rule loop can start the new block.
+//
+// The probe is pure: it consults [ParagraphInterruptor] (and the built-in
+// equivalent) and never calls Open.
+func (s *BlockState) StartsBlock(line Line) bool {
+	return s.lineInterruptsParagraph(lineFrom(line))
+}
+
 // CloseLeaf closes the open leaf now, running its finaliser or projecting it
 // exactly as reaching the end of its block would. A continuation calls it to end
-// a multi-line leaf early — when a table meets a line that holds no pipe — so the
-// rule loop then classifies that line with no leaf still open. It is a no-op when
-// nothing is open.
+// a multi-line leaf early — when a table meets a line that starts another block —
+// so the rule loop then classifies that line with no leaf still open. It is a
+// no-op when nothing is open.
 func (s *BlockState) CloseLeaf() { s.closeLeaf() }
