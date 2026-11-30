@@ -1,7 +1,6 @@
 package gfm_test
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -109,11 +108,10 @@ func loadGFMSpec(t *testing.T) []gfmSpecExample {
 }
 
 func parseGFMSpec(path string) (enabled []gfmSpecExample, total int, err error) {
-	f, err := os.Open(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer f.Close()
 
 	const fence = "````````````````````````````````"
 	const examplePrefix = fence + " example"
@@ -130,11 +128,14 @@ func parseGFMSpec(path string) (enabled []gfmSpecExample, total int, err error) 
 		section       string
 	)
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for scanner.Scan() {
+	for _, line := range strings.SplitAfter(string(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		if !strings.HasSuffix(line, "\n") {
+			line += "\n"
+		}
 		lineNumber++
-		line := scanner.Text() + "\n"
 		trimmed := strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(trimmed, examplePrefix):
@@ -175,9 +176,6 @@ func parseGFMSpec(path string) (enabled []gfmSpecExample, total int, err error) 
 			}
 			section = strings.TrimSpace(line[hashes:])
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, 0, err
 	}
 	return enabled, exampleNumber, nil
 }
