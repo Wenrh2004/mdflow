@@ -8,14 +8,6 @@
     "reason": "An escaped pipe inside a table cell code span is still emitted as a literal backslash."
   },
   {
-    "markdown": "| abc | def |\n| --- | --- |\n| bar | baz |\nbar\n\nbar\n",
-    "html": "<table>\n<thead>\n<tr>\n<th>abc</th>\n<th>def</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>bar</td>\n<td>baz</td>\n</tr>\n<tr>\n<td>bar</td>\n<td></td>\n</tr>\n</tbody>\n</table>\n<p>bar</p>\n",
-    "section": "Tables (extension)",
-    "start_line": 3425,
-    "example": 202,
-    "reason": "pending issue #8: a pipeless line after a table must continue the table as a row"
-  },
-  {
     "markdown": "__foo, __bar__, baz__\n",
     "html": "<p><strong>foo, bar, baz</strong></p>\n",
     "section": "Emphasis and strong emphasis",
