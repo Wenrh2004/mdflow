@@ -1,0 +1,151 @@
+package autolink_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/extension/autolink"
+	"github.com/Wenrh2004/mdflow/parser"
+)
+
+func TestOfficialGFMAutolinkExamples(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(autolink.Autolink))
+	// Official GFM 0.29 Autolinks (extension) examples 621–631, from
+	// cmark-gfm 0.29.0.gfm.13 test/spec.txt.
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			"621 www",
+			"www.commonmark.org\n",
+			"<p><a href=\"http://www.commonmark.org\">www.commonmark.org</a></p>\n",
+		},
+		{
+			"622 www with path",
+			"Visit www.commonmark.org/help for more information.\n",
+			"<p>Visit <a href=\"http://www.commonmark.org/help\">www.commonmark.org/help</a> for more information.</p>\n",
+		},
+		{
+			"623 trailing punctuation",
+			"Visit www.commonmark.org.\n\nVisit www.commonmark.org/a.b.\n",
+			"<p>Visit <a href=\"http://www.commonmark.org\">www.commonmark.org</a>.</p>\n<p>Visit <a href=\"http://www.commonmark.org/a.b\">www.commonmark.org/a.b</a>.</p>\n",
+		},
+		{
+			"624 parentheses",
+			"www.google.com/search?q=Markup+(business)\n\nwww.google.com/search?q=Markup+(business)))\n\n(www.google.com/search?q=Markup+(business))\n\n(www.google.com/search?q=Markup+(business)\n",
+			"<p><a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a></p>\n<p><a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a>))</p>\n<p>(<a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a>)</p>\n<p>(<a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a></p>\n",
+		},
+		{
+			"625 interior parentheses",
+			"www.google.com/search?q=(business))+ok\n",
+			"<p><a href=\"http://www.google.com/search?q=(business))+ok\">www.google.com/search?q=(business))+ok</a></p>\n",
+		},
+		{
+			"626 entity reference",
+			"www.google.com/search?q=commonmark&hl=en\n\nwww.google.com/search?q=commonmark&hl;\n",
+			"<p><a href=\"http://www.google.com/search?q=commonmark&amp;hl=en\">www.google.com/search?q=commonmark&amp;hl=en</a></p>\n<p><a href=\"http://www.google.com/search?q=commonmark\">www.google.com/search?q=commonmark</a>&amp;hl;</p>\n",
+		},
+		{
+			"627 angle ends autolink",
+			"www.commonmark.org/he<lp\n",
+			"<p><a href=\"http://www.commonmark.org/he\">www.commonmark.org/he</a>&lt;lp</p>\n",
+		},
+		{
+			"628 http https ftp",
+			"http://commonmark.org\n\n(Visit https://encrypted.google.com/search?q=Markup+(business))\n\nAnonymous FTP is available at ftp://foo.bar.baz.\n",
+			"<p><a href=\"http://commonmark.org\">http://commonmark.org</a></p>\n<p>(Visit <a href=\"https://encrypted.google.com/search?q=Markup+(business)\">https://encrypted.google.com/search?q=Markup+(business)</a>)</p>\n<p>Anonymous FTP is available at <a href=\"ftp://foo.bar.baz\">ftp://foo.bar.baz</a>.</p>\n",
+		},
+		{
+			"629 email",
+			"foo@bar.baz\n",
+			"<p><a href=\"mailto:foo@bar.baz\">foo@bar.baz</a></p>\n",
+		},
+		{
+			"630 plus after at is invalid",
+			"hello@mail+xyz.example isn't valid, but hello+xyz@mail.example is.\n",
+			"<p>hello@mail+xyz.example isn't valid, but <a href=\"mailto:hello+xyz@mail.example\">hello+xyz@mail.example</a> is.</p>\n",
+		},
+		{
+			"631 trailing period hyphen underscore",
+			"a.b-c_d@a.b\n\na.b-c_d@a.b.\n\na.b-c_d@a.b-\n\na.b-c_d@a.b_\n",
+			"<p><a href=\"mailto:a.b-c_d@a.b\">a.b-c_d@a.b</a></p>\n<p><a href=\"mailto:a.b-c_d@a.b\">a.b-c_d@a.b</a>.</p>\n<p>a.b-c_d@a.b-</p>\n<p>a.b-c_d@a.b_</p>\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.in); got != tc.want {
+				t.Fatalf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutolinkSpecRestrictions(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(autolink.Autolink))
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			"www requires a start boundary",
+			"xwww.commonmark.org\n",
+			"<p>xwww.commonmark.org</p>\n",
+		},
+		{
+			"underscore in last domain segment is not a www autolink",
+			"www.xxx.yyy._zzz\n",
+			"<p>www.xxx.yyy._zzz</p>\n",
+		},
+		{
+			"underscore earlier than the last two segments is allowed",
+			"www._xxx.yyy.zzz\n",
+			"<p><a href=\"http://www._xxx.yyy.zzz\">www._xxx.yyy.zzz</a></p>\n",
+		},
+		{
+			"angle-bracket CommonMark autolink still wins",
+			"<https://go.dev>\n",
+			"<p><a href=\"https://go.dev\">https://go.dev</a></p>\n",
+		},
+		{
+			"angle-bracket email autolink still wins",
+			"<foo@bar.baz>\n",
+			"<p><a href=\"mailto:foo@bar.baz\">foo@bar.baz</a></p>\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.in); got != tc.want {
+				t.Fatalf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEmailScanStaysLinear(t *testing.T) {
+	rules := parser.New()
+	autolink.Syntax(rules)
+	inline := rules.Inline()
+
+	var base int
+	for _, scale := range []int{1, 2, 4} {
+		src := strings.Repeat("a", 8192*scale)
+		_, work := inline.ParseWork(src)
+		if work <= 0 {
+			t.Fatalf("scale %d: no work reported", scale)
+		}
+		if work > 16*len(src) {
+			t.Fatalf("scale %d: %d work units for %d bytes is not linear", scale, work, len(src))
+		}
+		if scale == 1 {
+			base = work
+			continue
+		}
+		if work > base*scale+128 {
+			t.Fatalf("scale %d: work grew from %d to %d — super-linear scan", scale, base, work)
+		}
+	}
+}

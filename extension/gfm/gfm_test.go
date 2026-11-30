@@ -30,3 +30,19 @@ func TestGFMKeepsCommonMarkLazyContinuation(t *testing.T) {
 		}
 	}
 }
+
+func TestGFMIncludesAutolinkLiterals(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(gfm.GFM))
+	cases := []struct {
+		in, want string
+	}{
+		{"www.commonmark.org\n", `<p><a href="http://www.commonmark.org">www.commonmark.org</a></p>` + "\n"},
+		{"http://example.com\n", `<p><a href="http://example.com">http://example.com</a></p>` + "\n"},
+		{"foo@bar.example.com\n", `<p><a href="mailto:foo@bar.example.com">foo@bar.example.com</a></p>` + "\n"},
+	}
+	for _, tc := range cases {
+		if got := p.HTML(tc.in); got != tc.want {
+			t.Fatalf("GFM autolink HTML(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+		}
+	}
+}

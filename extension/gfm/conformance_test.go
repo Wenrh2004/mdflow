@@ -8,8 +8,12 @@ import (
 	"testing"
 
 	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/extension"
 	"github.com/Wenrh2004/mdflow/extension/gfm"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
+	"github.com/Wenrh2004/mdflow/extension/strikethrough"
+	"github.com/Wenrh2004/mdflow/extension/table"
+	"github.com/Wenrh2004/mdflow/extension/tasklist"
 )
 
 // gfmSpecEnabledCount and gfmSpecTotalCount are the official counts in the
@@ -201,13 +205,17 @@ func formatExample(e gfmSpecExample) string {
 	return fmt.Sprintf("example %d (%s) start_line %d", e.Example, e.Section, e.StartLine)
 }
 
-// TestGFMConformance runs the official GFM 0.29 suite against the existing GFM
-// profile (tables, strikethrough, task lists). HTML policy follows each
-// official example: tagfilter cases use rawhtml.WithFilteredHTML, and every
-// other case uses trusted verbatim raw HTML, matching the official expected
-// markup. Known current misses are listed in testdata/expected-failures.json.
-// The test fails if a listed miss starts passing, a new miss appears, or an
-// allowlist entry does not match an official example.
+// TestGFMConformance runs the official GFM 0.29 suite against the GFM profile
+// (tables, strikethrough, task lists, and autolink literals when the official
+// example is tagged `autolink`). The official runner enables only the
+// extensions named on each fence, and the CommonMark Autolinks counterexamples
+// keep their expected HTML only when autolink literals are off. HTML policy
+// follows each official example: tagfilter cases use rawhtml.WithFilteredHTML,
+// and every other case uses trusted verbatim raw HTML, matching the official
+// expected markup. Known current misses are listed in
+// testdata/expected-failures.json. The test fails if a listed miss starts
+// passing, a new miss appears, or an allowlist entry does not match an
+// official example.
 func TestGFMConformance(t *testing.T) {
 	examples := loadGFMSpec(t)
 	expected, expectedList := loadExpectedFailures(t)
@@ -223,13 +231,22 @@ func TestGFMConformance(t *testing.T) {
 		}
 	}
 
-	standard := mdflow.New(mdflow.WithExtensions(gfm.GFM), rawhtml.WithUnsafeHTML())
-	filtered := mdflow.New(mdflow.WithExtensions(gfm.GFM), rawhtml.WithFilteredHTML())
+	// Tables, strikethrough and task lists do not change untagged CommonMark
+	// examples, so they stay on for the whole suite. Autolink literals do, and
+	// are enabled only for fences tagged `autolink`, matching the official
+	// runner.
+	gfmCore := extension.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList}
+	standard := mdflow.New(mdflow.WithExtensions(gfmCore), rawhtml.WithUnsafeHTML())
+	standardWithAutolink := mdflow.New(mdflow.WithExtensions(gfm.GFM), rawhtml.WithUnsafeHTML())
+	filtered := mdflow.New(mdflow.WithExtensions(gfmCore), rawhtml.WithFilteredHTML())
 
 	for _, e := range examples {
 		p := standard
-		if hasExtension(e.Extensions, "tagfilter") {
+		switch {
+		case hasExtension(e.Extensions, "tagfilter"):
 			p = filtered
+		case hasExtension(e.Extensions, "autolink"):
+			p = standardWithAutolink
 		}
 		got := p.HTML(e.Markdown)
 		item, listed := expected[exampleKey(e)]

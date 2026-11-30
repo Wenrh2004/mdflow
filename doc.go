@@ -46,7 +46,7 @@
 // Rules, not switches. Block and inline syntax live in registries — container,
 // leaf and inline rules in package parser — and output lives behind a Renderer,
 // so new syntax and new output formats are additions rather than forks.
-// Flavour syntax past CommonMark (GFM tables and task lists, math, hashtags,
+// Flavour syntax past CommonMark (GFM tables, task lists and autolink literals, math, hashtags,
 // typography, wiki resources) is registered through that seam, on the same
 // footing as syntax you add yourself: the core vocabulary names none of it.
 // CommonMark raw HTML uses the same architecture and is composed safely by the
@@ -131,7 +131,7 @@
 // Output is linear in input on every profile: reference expansion and GFM
 // table padding are budgeted, as in cmark and cmark-gfm.
 //
-// GFM tables, strikethrough and task lists, and the Memos math, hashtag,
+// GFM tables, strikethrough, task lists and autolink literals, and the Memos math, hashtag,
 // typography and wiki-resource syntax live under extension/. Task lists are
 // entirely GFM syntax rather than a core node kind. Package `all` bundles those
 // flavours on top of the complete CommonMark profile.
