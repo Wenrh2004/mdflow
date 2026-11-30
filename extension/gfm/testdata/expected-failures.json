@@ -1,0 +1,178 @@
+[
+  {
+    "markdown": "| f\\|oo  |\n| ------ |\n| b `\\|` az |\n| b **\\|** im |\n",
+    "html": "<table>\n<thead>\n<tr>\n<th>f|oo</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>b <code>|</code> az</td>\n</tr>\n<tr>\n<td>b <strong>|</strong> im</td>\n</tr>\n</tbody>\n</table>\n",
+    "section": "Tables (extension)",
+    "start_line": 3374,
+    "example": 200,
+    "reason": "An escaped pipe inside a table cell code span is still emitted as a literal backslash."
+  },
+  {
+    "markdown": "| abc | def |\n| --- | --- |\n| bar | baz |\nbar\n\nbar\n",
+    "html": "<table>\n<thead>\n<tr>\n<th>abc</th>\n<th>def</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>bar</td>\n<td>baz</td>\n</tr>\n<tr>\n<td>bar</td>\n<td></td>\n</tr>\n</tbody>\n</table>\n<p>bar</p>\n",
+    "section": "Tables (extension)",
+    "start_line": 3425,
+    "example": 202,
+    "reason": "pending issue #8: a pipeless line after a table must continue the table as a row"
+  },
+  {
+    "markdown": "__foo, __bar__, baz__\n",
+    "html": "<p><strong>foo, bar, baz</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 6926,
+    "example": 398,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "foo******bar*********baz\n",
+    "html": "<p>foo<strong>bar</strong>***baz</p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7197,
+    "example": 426,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "__foo __bar__ baz__\n",
+    "html": "<p><strong>foo bar baz</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7268,
+    "example": 434,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "____foo__ bar__\n",
+    "html": "<p><strong>foo bar</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7275,
+    "example": 435,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "**foo **bar****\n",
+    "html": "<p><strong>foo bar</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7282,
+    "example": 436,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "****foo****\n",
+    "html": "<p><strong>foo</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7567,
+    "example": 473,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "____foo____\n",
+    "html": "<p><strong>foo</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7574,
+    "example": 474,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "******foo******\n",
+    "html": "<p><strong>foo</strong></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7585,
+    "example": 475,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "_____foo_____\n",
+    "html": "<p><em><strong>foo</strong></em></p>\n",
+    "section": "Emphasis and strong emphasis",
+    "start_line": 7601,
+    "example": 477,
+    "reason": "GFM 0.29 still expects CommonMark 0.29 emphasis nesting; mdflow follows CommonMark 0.31.2."
+  },
+  {
+    "markdown": "www.commonmark.org\n",
+    "html": "<p><a href=\"http://www.commonmark.org\">www.commonmark.org</a></p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9213,
+    "example": 621,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "Visit www.commonmark.org/help for more information.\n",
+    "html": "<p>Visit <a href=\"http://www.commonmark.org/help\">www.commonmark.org/help</a> for more information.</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9221,
+    "example": 622,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "Visit www.commonmark.org.\n\nVisit www.commonmark.org/a.b.\n",
+    "html": "<p>Visit <a href=\"http://www.commonmark.org\">www.commonmark.org</a>.</p>\n<p>Visit <a href=\"http://www.commonmark.org/a.b\">www.commonmark.org/a.b</a>.</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9233,
+    "example": 623,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "www.google.com/search?q=Markup+(business)\n\nwww.google.com/search?q=Markup+(business)))\n\n(www.google.com/search?q=Markup+(business))\n\n(www.google.com/search?q=Markup+(business)\n",
+    "html": "<p><a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a></p>\n<p><a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a>))</p>\n<p>(<a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a>)</p>\n<p>(<a href=\"http://www.google.com/search?q=Markup+(business)\">www.google.com/search?q=Markup+(business)</a></p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9247,
+    "example": 624,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "www.google.com/search?q=(business))+ok\n",
+    "html": "<p><a href=\"http://www.google.com/search?q=(business))+ok\">www.google.com/search?q=(business))+ok</a></p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9266,
+    "example": 625,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "www.google.com/search?q=commonmark&hl=en\n\nwww.google.com/search?q=commonmark&hl;\n",
+    "html": "<p><a href=\"http://www.google.com/search?q=commonmark&amp;hl=en\">www.google.com/search?q=commonmark&amp;hl=en</a></p>\n<p><a href=\"http://www.google.com/search?q=commonmark\">www.google.com/search?q=commonmark</a>&amp;hl;</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9277,
+    "example": 626,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "www.commonmark.org/he<lp\n",
+    "html": "<p><a href=\"http://www.commonmark.org/he\">www.commonmark.org/he</a>&lt;lp</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9288,
+    "example": 627,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "http://commonmark.org\n\n(Visit https://encrypted.google.com/search?q=Markup+(business))\n\nAnonymous FTP is available at ftp://foo.bar.baz.\n",
+    "html": "<p><a href=\"http://commonmark.org\">http://commonmark.org</a></p>\n<p>(Visit <a href=\"https://encrypted.google.com/search?q=Markup+(business)\">https://encrypted.google.com/search?q=Markup+(business)</a>)</p>\n<p>Anonymous FTP is available at <a href=\"ftp://foo.bar.baz\">ftp://foo.bar.baz</a>.</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9299,
+    "example": 628,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "foo@bar.baz\n",
+    "html": "<p><a href=\"mailto:foo@bar.baz\">foo@bar.baz</a></p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9325,
+    "example": 629,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "hello@mail+xyz.example isn't valid, but hello+xyz@mail.example is.\n",
+    "html": "<p>hello@mail+xyz.example isn't valid, but <a href=\"mailto:hello+xyz@mail.example\">hello+xyz@mail.example</a> is.</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9333,
+    "example": 630,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  },
+  {
+    "markdown": "a.b-c_d@a.b\n\na.b-c_d@a.b.\n\na.b-c_d@a.b-\n\na.b-c_d@a.b_\n",
+    "html": "<p><a href=\"mailto:a.b-c_d@a.b\">a.b-c_d@a.b</a></p>\n<p><a href=\"mailto:a.b-c_d@a.b\">a.b-c_d@a.b</a>.</p>\n<p>a.b-c_d@a.b-</p>\n<p>a.b-c_d@a.b_</p>\n",
+    "section": "Autolinks (extension)",
+    "start_line": 9343,
+    "example": 631,
+    "reason": "pending GFM autolink literals (bare www, http, ftp, and email addresses)"
+  }
+]

@@ -571,7 +571,9 @@ and escaped by default.
 **Bundled flavours (`all.New`)** — GFM tables, strikethrough and task lists;
 Memos math blocks, embeds, inline math, hashtags, highlight, subscript,
 superscript, spoilers and wiki-style resources. Task-list markers belong to the
-GFM extension and are not part of the core token vocabulary.
+GFM extension and are not part of the core token vocabulary. The official GFM
+0.29 suite runs in the GFM module; known gaps are listed in
+[`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json).
 
 ### Two deliberate differences from gomark
 
@@ -643,6 +645,11 @@ The suite pins the properties the design claims: chunked streaming is
 byte-identical to batch parsing at every chunk size; a middleware chain and the
 no-middleware fast path produce identical markup; a derived parser never mutates
 its parent; and a shared parser is race-free under 64 concurrent goroutines.
+
+`TestCommonMarkConformance` pins CommonMark 0.31.2 at 652/652. The GFM module
+runs the official GFM 0.29 suite (`TestGFMConformance`); known gaps are listed
+in [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json)
+and fail the test if they go stale or a new miss appears.
 
 ## License
 
