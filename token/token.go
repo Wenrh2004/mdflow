@@ -173,7 +173,7 @@ const (
 // Fields are ordered widest-first, as in [Leaf]: one is copied per block, and
 // a held list keeps many alive at once, so the padding is not free.
 type BlockEvent struct {
-	Leaf      Leaf // valid when Type == LeafBlock
+	Leaf      Leaf // valid for LeafBlock, with Info also used by custom containers
 	Seq       int
 	Start     int     // Container == List: first ordinal
 	Type      BlockOp //

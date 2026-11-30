@@ -29,6 +29,8 @@ func (d *blockDriver) state() *BlockState { return (*BlockState)(d) }
 
 func (d *blockDriver) FeedLine(line string) []token.BlockEvent { return d.state().feedLine(line) }
 func (d *blockDriver) CloseAll() []token.BlockEvent            { return d.state().closeAll() }
+func (d *blockDriver) TrailingEvents() []token.BlockEvent      { return d.state().trailingEvents() }
+func (d *blockDriver) SealLinkReferences()                     { d.references.seal() }
 func (d *blockDriver) ReleaseEvents()                          { d.state().releaseEvents() }
 func (d *blockDriver) SealReferences()                         { d.state().sealReferences() }
 func (d *blockDriver) HeldCount() int                          { return d.state().heldCount() }

@@ -8,6 +8,7 @@ import (
 	"github.com/Wenrh2004/mdflow/all"
 	"github.com/Wenrh2004/mdflow/extension"
 	"github.com/Wenrh2004/mdflow/extension/alert"
+	"github.com/Wenrh2004/mdflow/extension/footnote"
 	"github.com/Wenrh2004/mdflow/extension/gfm"
 	"github.com/Wenrh2004/mdflow/extension/hashtag"
 	"github.com/Wenrh2004/mdflow/extension/math"
@@ -24,6 +25,7 @@ import (
 // Every bundled capability and bundle satisfies both halves of the interface.
 var (
 	_ extension.Extension = alert.Alert
+	_ extension.Extension = footnote.Footnote
 	_ extension.Extension = table.Table
 	_ extension.Extension = strikethrough.Strikethrough
 	_ extension.Extension = math.Math
@@ -35,6 +37,18 @@ var (
 	_ extension.Extension = memos.Memos
 	_ extension.Extension = all.All
 )
+
+const footnoteSource = "text[^1]\n\n[^1]: note\n"
+
+const footnoteHTML = `<p>text<sup><a href="#user-content-fn-1" id="user-content-fnref-1" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup></p>
+<section data-footnotes="" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>
+<ol>
+<li id="user-content-fn-1">
+<p>note <a href="#user-content-fnref-1" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+</ol>
+</section>
+`
 
 // A capability is a rule *and* its rendering. Enabling one on an otherwise bare
 // CommonMark parser must produce that capability's markup — which fails if
@@ -74,6 +88,7 @@ func TestEveryCapabilityShipsBothHalves(t *testing.T) {
 			"<div class=\"markdown-alert markdown-alert-note\">\n" +
 				"<p class=\"markdown-alert-title\">Note</p>\n<p>body</p>\n</div>\n",
 		},
+		{"Footnote", footnote.Footnote, footnoteSource, footnoteHTML},
 		{"RawHTML escapes", rawhtml.RawHTML, "<b>x</b>\n", "<p>&lt;b&gt;x&lt;/b&gt;</p>\n"},
 	}
 
@@ -142,7 +157,17 @@ func TestBuilderMatchesAllNew(t *testing.T) {
 	}
 }
 
-// GFM enables its own capabilities. GitHub alerts and Memos syntax are
+func TestFootnoteProfile(t *testing.T) {
+	if got := all.New().HTML(footnoteSource); got != footnoteHTML {
+		t.Errorf("all.New().HTML() = %q, want %q", got, footnoteHTML)
+	}
+	p := mdflow.New(mdflow.WithOnly(gfm.GFM))
+	if got, want := p.HTML(footnoteSource), "<p>text<a href=\"note\">^1</a></p>\n"; got != want {
+		t.Errorf("GFM HTML = %q, want %q", got, want)
+	}
+}
+
+// GFM enables its own capabilities. GitHub alerts, footnotes and Memos syntax are
 // available through all.New.
 func TestGFMBundleIsSubset(t *testing.T) {
 	p := mdflow.New(mdflow.WithOnly(gfm.GFM))

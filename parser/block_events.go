@@ -264,6 +264,10 @@ func (s *BlockState) clone() *BlockState {
 		holdingQuote: s.holdingQuote, holdingLists: s.holdingLists, listDepth: s.listDepth,
 	}
 	s.references.cloneInto(&out.references)
+	if s.document != nil {
+		document := s.document.clone()
+		out.document = &document
+	}
 	out.stack = append([]container(nil), s.stack...)
 	out.held = append([]token.BlockEvent(nil), s.held...)
 	if s.leaf != nil {

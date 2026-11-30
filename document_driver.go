@@ -54,7 +54,7 @@ func newDocumentDriver(blocks drive.Block) *documentDriver {
 // is unchanged: with no definitions, Close would have sealed the same way.
 func newBatchDriver(blocks drive.Block, src string) documentDriver {
 	if !strings.Contains(src, "]:") {
-		blocks.SealReferences()
+		blocks.SealLinkReferences()
 	}
 	return documentDriver{blocks: blocks}
 }
@@ -82,7 +82,7 @@ func (d *documentDriver) FeedLine(line string, emit documentEmitter) bool {
 }
 
 // Blocked reports whether the driver is currently withholding output behind an
-// unresolved shortcut reference, and the normalised label it waits on.
+// unresolved reference, and the definition key it waits on.
 func (d *documentDriver) Blocked() (string, bool) {
 	if d.cursor == nil {
 		return "", false
@@ -127,9 +127,8 @@ func (d *documentDriver) forceHeadLiteral(emit documentEmitter) bool {
 	return keepGoing
 }
 
-// Close closes block structure first so the final paragraph can register its
-// definitions, seals the resolver, and only then drains inline work. Sealing is
-// what turns every still-missing reference into final literal text.
+// Close registers final definitions, seals the document, and drains the inline
+// work before running document closers.
 func (d *documentDriver) Close(emit documentEmitter) bool {
 	if d.closed || d.released {
 		return true
@@ -137,13 +136,18 @@ func (d *documentDriver) Close(emit documentEmitter) bool {
 	events := d.blocks.CloseAll()
 	d.blocks.SealReferences()
 	d.closed = true
+	var keepGoing bool
 	if d.hasSuffix() {
 		d.queue(events)
-		keepGoing := d.drain(emit)
-		d.blocks.ReleaseEvents()
-		return keepGoing
+		keepGoing = d.drain(emit)
+	} else {
+		keepGoing = d.consumeFresh(events, emit)
 	}
-	keepGoing := d.consumeFresh(events, emit)
+	d.blocks.ReleaseEvents()
+	if !keepGoing {
+		return false
+	}
+	keepGoing = d.consumeFresh(d.blocks.TrailingEvents(), emit)
 	d.blocks.ReleaseEvents()
 	return keepGoing
 }

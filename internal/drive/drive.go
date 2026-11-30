@@ -24,10 +24,14 @@ type Block interface {
 	FeedLine(line string) []token.BlockEvent
 	// CloseAll closes every open block at end of input.
 	CloseAll() []token.BlockEvent
+	// TrailingEvents runs document closers after earlier inlines are complete.
+	TrailingEvents() []token.BlockEvent
 	// ReleaseEvents declares the last returned batch consumed.
 	ReleaseEvents()
 	// SealReferences declares that no later definition can appear.
 	SealReferences()
+	// SealLinkReferences closes only core definitions for the batch fast path.
+	SealLinkReferences()
 	// HeldCount is the number of held events whose positions can be cached.
 	HeldCount() int
 	// ReferenceFingerprint is an order-independent hash of every definition.

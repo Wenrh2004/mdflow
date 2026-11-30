@@ -60,7 +60,7 @@ type Event struct {
 	Dest    string    // Link / Image target
 	Title   string    // link/image title
 	Tag     token.Tag // Custom discriminator
-	Info    string    // CodeBlock info string
+	Info    string    // CodeBlock info string or custom block metadata
 
 	Level      int  // Heading level
 	Seq        int  // block-event document ordinal
@@ -86,6 +86,7 @@ func ContainerEvent(typ EventType, ev token.BlockEvent) Event {
 	return Event{
 		Type:    typ,
 		Node:    ev.Container,
+		Info:    ev.Leaf.Info,
 		Tag:     ev.Tag,
 		Seq:     ev.Seq,
 		Ordered: ev.Ordered,

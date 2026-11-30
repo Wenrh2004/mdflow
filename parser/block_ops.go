@@ -227,6 +227,15 @@ func (s *BlockState) AppendLine(line string) {
 	}
 }
 
+// LastAccumulatorLine returns the last line buffered by the active leaf with
+// this tag, or an empty string when no such line exists.
+func (s *BlockState) LastAccumulatorLine(tag token.Tag) string {
+	if s.leaf == nil || s.leaf.tag != tag || len(s.leaf.lines) == 0 {
+		return ""
+	}
+	return s.leaf.lines[len(s.leaf.lines)-1]
+}
+
 // AccumulatorTag reports the tag of the open accumulating leaf, or [token.NoTag]
 // when the open leaf is not one (a paragraph, say) or nothing is open. A
 // continuation uses it to recognise its own leaf without reaching into state.

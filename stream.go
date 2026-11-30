@@ -114,16 +114,14 @@ func provSignatureOf(ev token.BlockEvent) provSignature {
 // StreamOption configures an incremental parse session.
 type StreamOption func(*Stream)
 
-// SealUndefinedReferencesAfter trades strict CommonMark forward-reference
-// resolution for streaming liveness: once n block events have queued behind a
-// shortcut reference with no definition yet, the reference commits as literal
-// text instead of withholding all output until Finish. n must be >= 1; without
-// this option a stream stays strict and withholds until Finish.
+// SealUndefinedReferencesAfter commits an unresolved shortcut reference or
+// extension reference as literal text once n block events queue behind it.
+// n must be >= 1. By default a stream waits for the definition or Finish.
 //
 // This is a correctness-for-liveness trade, not merely an earlier commit. If a
 // definition arrives *after* the threshold has fired — a citation defined in a
 // references section at the end of the document — strict mode (and HTML) would
-// have resolved the reference to a link, but this policy has already committed
+// have resolved the reference, but this policy has already committed
 // it as literal text and cannot revise it. Use it when incremental delivery
 // matters more than late-binding references, and pair it with [Stream.Blocked]
 // if the UI needs to distinguish committed output from still-resolving text.
@@ -319,10 +317,8 @@ func (s *Stream) Finish() string {
 }
 
 // Blocked reports whether the committed stream is currently withholding output
-// behind an unresolved shortcut reference, and the normalised label it waits
-// on. It lets a streaming UI decide whether to keep waiting, Finish early, or
-// show a spinner; it is false once the reference resolves or the stream is
-// finished.
+// behind an unresolved reference. It returns the key for the missing
+// definition, or false once the reference resolves or the stream finishes.
 func (s *Stream) Blocked() (label string, ok bool) {
 	if s.driver == nil {
 		return "", false

@@ -7,6 +7,9 @@ import (
 
 //go:generate go run ../internal/generate/casefold -source ../internal/generate/casefold/CaseFolding-15.0.0.txt -out casefold_gen.go
 
+// NormalizeReferenceLabel returns the CommonMark matching key for a label.
+func NormalizeReferenceLabel(label string) string { return normalizeReferenceLabel(label) }
+
 // normalizeReferenceLabel implements CommonMark reference-label matching:
 // ASCII space, tab, CR, and LF runs collapse to one space after trimming, then
 // Unicode's default full case fold is applied. It deliberately performs no
