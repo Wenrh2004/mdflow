@@ -199,7 +199,9 @@ func parseATXHeadingLine(line blockLine) (level int, content string, ok bool) {
 	if len(r) > n && r[n] != ' ' && r[n] != '\t' {
 		return 0, "", false
 	}
-	content = strings.TrimSpace(r[n:])
+	// CommonMark trims only spaces and tabs around ATX content, not form
+	// feed, NBSP, or other Unicode whitespace (strings.TrimSpace would).
+	content = strings.Trim(r[n:], " \t")
 	if trimmed := strings.TrimRight(content, "#"); trimmed != content {
 		if trimmed == "" {
 			content = ""
