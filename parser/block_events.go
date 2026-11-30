@@ -16,7 +16,7 @@ import (
 func (s *BlockState) Emit(ev token.BlockEvent) { s.emit(ev) }
 
 func (s *BlockState) emit(ev token.BlockEvent) {
-	if s.holdingLists {
+	if s.holdingLists || s.holdingQuote {
 		s.held = append(s.held, ev)
 		return
 	}
@@ -34,11 +34,12 @@ func (s *BlockState) top() *container {
 
 func (s *BlockState) pushContainer(c container) {
 	s.noteDirectChild()
+	if c.quoted {
+		s.holdingQuote = true
+		c.openEvent = len(s.held)
+	}
 	if c.node == token.List {
-		if !s.holdingLists {
-			s.holdingLists = true
-			s.held = s.held[:0]
-		}
+		s.holdingLists = true
 		c.openEvent = len(s.held)
 		s.listDepth++
 	}
@@ -52,7 +53,7 @@ func (s *BlockState) pushContainer(c container) {
 			}
 		}
 	}
-	s.emit(token.BlockEvent{Type: token.OpenBlock, Container: c.node, Ordered: c.ordered, Start: c.start})
+	s.emit(token.BlockEvent{Type: token.OpenBlock, Container: c.node, Tag: c.tag, Ordered: c.ordered, Start: c.start})
 	s.stack = append(s.stack, c)
 }
 
@@ -62,8 +63,17 @@ func (s *BlockState) closeContainersFrom(idx int) {
 		if c.node == token.ListItem && (c.pending || c.descendant) && c.parentList >= 0 && c.parentList < len(s.stack)-1 {
 			s.stack[c.parentList].separated = true
 		}
+		s.stack[len(s.stack)-1] = container{}
 		s.stack = s.stack[:len(s.stack)-1]
-		ev := token.BlockEvent{Type: token.CloseBlock, Container: c.node, Ordered: c.ordered, Start: c.start}
+		ev := token.BlockEvent{Type: token.CloseBlock, Container: c.node, Tag: c.tag, Ordered: c.ordered, Start: c.start}
+		if c.quoted && !c.hasChild {
+			s.held[c.openEvent] = token.BlockEvent{Type: token.OpenBlock, Container: token.Blockquote}
+			s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{Node: token.Paragraph, Content: c.fallback}})
+			s.emit(token.BlockEvent{Type: token.CloseBlock, Container: token.Blockquote})
+			s.holdingQuote = false
+			s.releaseHeld()
+			continue
+		}
 		if c.node == token.List {
 			if c.separated && len(s.stack) > 0 && s.stack[len(s.stack)-1].node == token.ListItem {
 				s.stack[len(s.stack)-1].descendant = true
@@ -75,7 +85,9 @@ func (s *BlockState) closeContainersFrom(idx int) {
 			s.emit(ev)
 			s.listDepth--
 			if s.listDepth == 0 {
-				s.releaseHeldLists()
+				s.finaliseListLayout()
+				s.holdingLists = false
+				s.releaseHeld()
 			}
 			continue
 		}
@@ -83,9 +95,10 @@ func (s *BlockState) closeContainersFrom(idx int) {
 	}
 }
 
-func (s *BlockState) releaseHeldLists() {
-	s.finaliseListLayout()
-	s.holdingLists = false
+func (s *BlockState) releaseHeld() {
+	if s.holdingLists || s.holdingQuote {
+		return
+	}
 	for i := range s.held {
 		ev := s.held[i]
 		ev.Seq = s.seq
@@ -248,7 +261,7 @@ func joinLines(lines []string) string {
 func (s *BlockState) clone() *BlockState {
 	out := &BlockState{
 		rules: s.rules, seq: s.seq,
-		holdingLists: s.holdingLists, listDepth: s.listDepth,
+		holdingQuote: s.holdingQuote, holdingLists: s.holdingLists, listDepth: s.listDepth,
 	}
 	s.references.cloneInto(&out.references)
 	out.stack = append([]container(nil), s.stack...)

@@ -34,7 +34,7 @@ below together and adds the chaining and streaming surface.
 ```mermaid
 graph TD
     mdflow["<b>mdflow</b><br/><i>facade: composition, chaining,<br/>streaming</i>"]
-    extension["<b>extension</b><br/><i>capabilities: GFM · Memos · raw HTML</i>"]
+    extension["<b>extension</b><br/><i>capabilities: GFM · GitHub alerts · Memos · raw HTML</i>"]
     parser["<b>parser</b><br/><i>state machines, rules,<br/>the extension seam</i>"]
     html["<b>renderer/html</b><br/><i>HTML output</i>"]
     renderer["<b>renderer</b><br/><i>Renderer + optional capabilities</i>"]
@@ -132,7 +132,7 @@ var commonmarkGFM = mdflow.New(           // preserve CommonMark; add GFM
     mdflow.WithExtensions(gfm.GFM),
 )
 
-var everything = all.New()                // CommonMark + bundled GFM and Memos
+var everything = all.New()                // CommonMark + GFM, GitHub alerts, and Memos
 
 var trusted = mdflow.New(                 // raw HTML verbatim for trusted input
     rawhtml.WithUnsafeHTML(),
@@ -570,7 +570,9 @@ and escaped by default.
 
 **Bundled flavours (`all.New`)** — GFM tables, strikethrough, task lists and autolink literals;
 Memos math blocks, embeds, inline math, hashtags, highlight, subscript,
-superscript, spoilers and wiki-style resources. Task-list markers belong to the
+superscript, spoilers and wiki-style resources. `all.New` also enables GitHub
+alerts (`> [!NOTE]` and related types) as a separate capability outside
+`gfm.GFM` and the official GFM profile. Task-list markers belong to the
 GFM extension and are not part of the core token vocabulary. The official GFM
 0.29 suite runs in the GFM module; known gaps are listed in
 [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json).

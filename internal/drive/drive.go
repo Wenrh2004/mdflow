@@ -28,7 +28,7 @@ type Block interface {
 	ReleaseEvents()
 	// SealReferences declares that no later definition can appear.
 	SealReferences()
-	// HeldCount is the number of events held for an open list's tightness.
+	// HeldCount is the number of held events whose positions can be cached.
 	HeldCount() int
 	// ReferenceFingerprint is an order-independent hash of every definition.
 	ReferenceFingerprint() uint64

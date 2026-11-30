@@ -21,9 +21,8 @@ type Line struct {
 
 // ContainerRule tries to open a container block at the current line.
 //
-// Continuation of the *built-in* container kinds lives in continueContainer;
-// a container rule is only responsible for *opening*. That covers essentially
-// every extension need (introducing a new container entry syntax).
+// A container rule handles opening syntax. The parser handles continuation
+// for built-in containers and those opened with [BlockState.PushQuotedContainer].
 type ContainerRule interface {
 	Name() string
 	// Open tries to open a container; on success it returns the remainder of
@@ -171,6 +170,11 @@ func (c *RuleSet) Clone() *RuleSet {
 
 // AddContainerRule registers a container rule.
 func (c *RuleSet) AddContainerRule(r ContainerRule) { c.containerRules = append(c.containerRules, r) }
+
+// PrependContainerRule registers a container rule ahead of all existing ones.
+func (c *RuleSet) PrependContainerRule(r ContainerRule) {
+	c.containerRules = append([]ContainerRule{r}, c.containerRules...)
+}
 
 // AddLeafRule registers a leaf rule ahead of the paragraph fallback.
 func (c *RuleSet) AddLeafRule(r LeafRule) { c.leafRules = append(c.leafRules, r) }

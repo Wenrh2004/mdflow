@@ -23,7 +23,7 @@
 // capability into its default CommonMark profile.
 //
 // Use [New] for complete CommonMark 0.31.2, [NewBuilder] to add capabilities,
-// or the umbrella `all` module for CommonMark plus every bundled GFM and Memos
+// or the umbrella `all` module for CommonMark plus GFM, GitHub alerts, and Memos
 // extension:
 //
 //	import "github.com/Wenrh2004/mdflow/all"
@@ -134,5 +134,6 @@
 // GFM tables, strikethrough, task lists and autolink literals, and the Memos math, hashtag,
 // typography and wiki-resource syntax live under extension/. Task lists are
 // entirely GFM syntax rather than a core node kind. Package `all` bundles those
-// flavours on top of the complete CommonMark profile.
+// flavours on top of the complete CommonMark profile and adds GitHub alerts
+// as a separate capability outside the official GFM profile.
 package mdflow
