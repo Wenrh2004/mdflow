@@ -599,6 +599,11 @@ token vocabulary. The official GFM 0.29 suite runs in the GFM module. The
 known gaps are listed in
 [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json).
 
+**CJK-friendly Markdown** is available through the opt-in [`cjk.Friendly`](extension/cjk)
+capability. It adapts emphasis around CJK punctuation and suppresses soft breaks
+between CJK characters. `mdflow.New()` and `all.New()` leave it disabled. The
+planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9) should include it.
+
 ### Two deliberate differences from gomark
 
 **Wrappers nest.** `==a **b**==` parses its content recursively in mdflow;
