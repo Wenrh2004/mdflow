@@ -213,22 +213,3 @@ func tryGomark(src string) (out string, ok bool) {
 	}
 	return gomarkhtml.NewHTMLRenderer().RenderDocument(doc), true
 }
-
-// normalizeHTML removes differences a browser ignores: whitespace between tags,
-// and the XHTML self-closing slash.
-func normalizeHTML(s string) string {
-	s = strings.ReplaceAll(s, " />", ">")
-	s = strings.ReplaceAll(s, "/>", ">")
-	var b strings.Builder
-	for _, line := range strings.Split(s, "\n") {
-		b.WriteString(strings.TrimSpace(line))
-	}
-	s = b.String()
-	for {
-		t := strings.ReplaceAll(strings.ReplaceAll(s, "> <", "><"), ">  <", "><")
-		if t == s {
-			return s
-		}
-		s = t
-	}
-}

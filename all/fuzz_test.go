@@ -1,11 +1,10 @@
-package all_test
+package all
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/Wenrh2004/mdflow"
-	"github.com/Wenrh2004/mdflow/all"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
 )
 
@@ -25,8 +24,8 @@ func FuzzAllProfiles(f *testing.F) {
 	} {
 		f.Add(s, 3)
 	}
-	safe := all.New()
-	trusted := all.New(rawhtml.WithUnsafeHTML())
+	safe := New()
+	trusted := New(rawhtml.WithUnsafeHTML())
 	f.Fuzz(func(t *testing.T, src string, chunk int) {
 		got := safe.HTML(src)
 		if limit := 64*len(src) + 256<<10; len(got) > limit {
