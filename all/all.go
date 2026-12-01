@@ -1,9 +1,6 @@
-// Package all bundles the GFM and Memos extensions with mdflow's complete
-// CommonMark profile.
-//
-// It exists so the common "I want every bundled flavour" case is one import.
-// [New] preserves mdflow.New's safe raw-HTML policy while adding all bundled GFM
-// and Memos syntax.
+// Package all bundles GFM, GitHub alerts, and the Memos extensions with
+// mdflow's complete CommonMark profile. GitHub alerts are an extra capability
+// enabled by [New], outside the official GFM profile.
 package all
 
 import (
@@ -11,22 +8,23 @@ import (
 
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension"
+	"github.com/Wenrh2004/mdflow/extension/alert"
 	"github.com/Wenrh2004/mdflow/extension/gfm"
 	"github.com/Wenrh2004/mdflow/extension/memos"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
 )
 
 // All is the explicit capability set used by [New]: safe CommonMark raw HTML,
-// GFM (tables, strikethrough, task lists, autolink literals), and Memos (math, hashtags,
-// typography, resources).
+// GFM (tables, strikethrough, task lists, autolink literals), GitHub alerts, and
+// Memos (math, hashtags, typography, resources).
 //
 // The order is load-bearing — strikethrough must precede typography's subscript
 // on the shared `~` trigger, and the raw-HTML rule must follow the core autolink
 // on `<`.
-var All = extension.Set{gfm.GFM, memos.Memos, rawhtml.RawHTML}
+var All = extension.Set{gfm.GFM, alert.Alert, memos.Memos, rawhtml.RawHTML}
 
-// New builds a complete CommonMark 0.31.2 parser plus every bundled GFM and
-// Memos extension. Raw HTML remains escaped unless rawhtml.WithUnsafeHTML is
+// New builds a complete CommonMark 0.31.2 parser with GFM, GitHub alerts, and
+// the bundled Memos extensions. Raw HTML remains escaped unless rawhtml.WithUnsafeHTML is
 // supplied explicitly for trusted input.
 func New(opts ...mdflow.Option) *mdflow.Parser {
 	if len(opts) == 0 {

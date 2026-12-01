@@ -24,6 +24,13 @@ func stripIndentLine(line blockLine, columns int) string {
 	return rest.Text()
 }
 
+// StripBlockquoteMarker removes the CommonMark blockquote prefix from line,
+// preserving the visual column of the remainder.
+func StripBlockquoteMarker(line Line) (Line, bool) {
+	rest, ok := stripBlockquoteMarkerLine(lineFrom(line))
+	return rest.public(), ok
+}
+
 func stripBlockquoteMarkerLine(line blockLine) (blockLine, bool) {
 	ind := line.leadingIndent()
 	if ind > 3 {

@@ -15,6 +15,20 @@ func (s *BlockState) EmitLeaf(leaf token.Leaf) {
 	s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: leaf})
 }
 
+// AtDocumentLevel reports whether there are no open containers.
+func (s *BlockState) AtDocumentLevel() bool { return len(s.stack) == 0 }
+
+// PushQuotedContainer closes the current leaf and opens a tagged custom
+// container that continues with blockquote prefixes. Its open event is held
+// until a direct child starts. If it closes first, it emits a blockquote with
+// fallback as its only paragraph. While this is the first unmatched container
+// and has no child or intervening quoted blank, a nonblank line that cannot
+// interrupt a paragraph can start its body without a blockquote prefix.
+func (s *BlockState) PushQuotedContainer(tag token.Tag, fallback string) {
+	s.closeLeaf()
+	s.pushContainer(container{node: token.CustomContainer, tag: tag, quoted: true, fallback: fallback})
+}
+
 // InListItem reports whether the current block's immediate parent is a list
 // item. Final tight/loose layout is intentionally unavailable while the item is
 // open: a later blank line can still change it until the surrounding list
@@ -40,15 +54,25 @@ func (s *BlockState) noteBlankLine(blankFrom int) {
 	}
 }
 
-// noteDirectChild records the start of one block whose immediate parent is a
-// list item. A pending blank becomes semantically loose only now: a trailing
-// blank at EOF has no following block and therefore changes nothing.
+// noteDirectChild records a direct child and reports whether it is the first
+// block in a list item. A pending list-item blank affects tightness only when
+// followed by another block.
 func (s *BlockState) noteDirectChild() bool {
-	if len(s.stack) == 0 || s.stack[len(s.stack)-1].node != token.ListItem {
+	parent := s.top()
+	if parent == nil {
+		return false
+	}
+	if parent.quoted && !parent.hasChild {
+		parent.hasChild = true
+		parent.fallback = ""
+		s.holdingQuote = false
+		s.releaseHeld()
+	}
+	if parent.node != token.ListItem {
 		return false
 	}
 	itemIndex := len(s.stack) - 1
-	item := &s.stack[itemIndex]
+	item := parent
 	first := !item.hasChild
 	if (item.pending || item.descendant) && item.hasChild && item.parentList >= 0 && item.parentList < itemIndex {
 		s.stack[item.parentList].loose = true

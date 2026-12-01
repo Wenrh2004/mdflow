@@ -31,13 +31,17 @@ type container struct {
 	ordered    bool
 	loose      bool // List: a confirmed blank-separated item/block
 	separated  bool // List: previous item ended after a pending blank
-	hasChild   bool // ListItem: at least one direct block has begun
+	hasChild   bool // ListItem or quote-style custom container: a direct block has begun
+	quoteBlank bool // quote-style custom container: a blank ended the marker paragraph
 	pending    bool // ListItem: a blank may separate the next direct block/item
 	descendant bool // ListItem: trailing blank escaped a nested list
 	start      int
 	indent     int // visual columns consumed by a ListItem prefix
 	parentList int // ListItem: stable stack index of its owning List
-	openEvent  int // List: index of its held OpenBlock event
+	openEvent  int // List or quote-style custom container: index of its held OpenBlock event
+	tag        token.Tag
+	quoted     bool
+	fallback   string
 }
 
 type openLeafKind uint8
@@ -78,8 +82,9 @@ type BlockState struct {
 	// backing array with it
 	seq    int
 	events []token.BlockEvent
-	held   []token.BlockEvent // unresolved outer-list suffix
+	held   []token.BlockEvent // events awaiting list layout or a quoted container's first child
 
+	holdingQuote bool
 	holdingLists bool
 	listDepth    int
 	references   referenceResolver
@@ -91,6 +96,7 @@ func newBlockState(rules *RuleSet) *BlockState { return &BlockState{rules: rules
 // clearing every slot that could otherwise retain the consumed document.
 func (s *BlockState) reset(rules *RuleSet) {
 	s.rules = rules
+	clear(s.stack)
 	s.stack = s.stack[:0]
 	s.leaf = nil
 	lines := s.leafStore.lines
@@ -101,6 +107,7 @@ func (s *BlockState) reset(rules *RuleSet) {
 	s.events = s.events[:0]
 	clear(s.held)
 	s.held = s.held[:0]
+	s.holdingQuote = false
 	s.holdingLists = false
 	s.listDepth = 0
 	s.references.reset()
@@ -164,10 +171,18 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 	rest, matched, blankFrom := s.matchPrefix(line)
 	if rest.blank() {
 		s.noteBlankLine(blankFrom)
+		if top := s.top(); matched == len(s.stack) && top != nil && top.quoted && !top.hasChild {
+			top.quoteBlank = true
+		}
 	}
 	if matched < len(s.stack) {
 		if s.continuesParagraphLazily(rest, matched) {
 			s.appendParagraphLine(rest.Text())
+			return s.events
+		}
+		if c := &s.stack[matched]; c.quoted && !c.hasChild && !c.quoteBlank &&
+			!rest.blank() && !s.lineInterruptsParagraph(rest) {
+			s.continueLine(rest)
 			return s.events
 		}
 		s.closeLeaf()
@@ -217,12 +232,15 @@ func (s *BlockState) closeAll() []token.BlockEvent {
 // registered every definition it contains.
 func (s *BlockState) sealReferences() { s.references.seal() }
 
-// heldCount reports how many block events are currently held pending an open
-// list's final tightness. These events have immutable content (the buffer is
-// append-only until the outer list closes), so a streaming consumer can cache
-// their rendering by position; everything a snapshot emits beyond this count is
-// the volatile open tail and must be re-rendered.
-func (s *BlockState) heldCount() int { return len(s.held) }
+// heldCount reports how many held events a streaming consumer can cache by
+// position. An unresolved quoted container's open may turn into a blockquote
+// in the snapshot, so it belongs to the volatile tail.
+func (s *BlockState) heldCount() int {
+	if s.holdingQuote {
+		return s.top().openEvent
+	}
+	return len(s.held)
+}
 
 // referenceFingerprint is an order-independent hash of every link reference
 // definition — label, destination and title. A streaming consumer uses it as a
@@ -360,12 +378,12 @@ func interruptsParagraph(rule any, line blockLine) bool {
 
 // continueContainer decides whether an open container continues on this line.
 func continueContainer(c *container, line blockLine) (blockLine, bool) {
-	switch c.node {
-	case token.Blockquote:
+	switch {
+	case c.node == token.Blockquote || c.quoted:
 		return stripBlockquoteMarkerLine(line)
-	case token.List:
+	case c.node == token.List:
 		return line, true // the list container itself consumes no prefix
-	case token.ListItem:
+	case c.node == token.ListItem:
 		if line.blank() {
 			return line, c.hasChild
 		}
@@ -407,6 +425,13 @@ func (s *BlockState) continueLine(rest blockLine) {
 			break // a thematic break outranks a list marker
 		}
 		opened := false
+		// A list with no current item can only accept another list marker.
+		// Close it before other container rules consider the line at its parent.
+		if top := s.top(); top != nil && top.node == token.List {
+			if _, ok := parseListMarkerLine(rest); !ok {
+				s.closeContainersFrom(len(s.stack) - 1)
+			}
+		}
 		indent, first := rest.lead()
 		for _, cr := range s.rules.containerRules {
 			if !mayStart(cr, indent, first) {

@@ -7,6 +7,7 @@ import (
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/all"
 	"github.com/Wenrh2004/mdflow/extension"
+	"github.com/Wenrh2004/mdflow/extension/alert"
 	"github.com/Wenrh2004/mdflow/extension/gfm"
 	"github.com/Wenrh2004/mdflow/extension/hashtag"
 	"github.com/Wenrh2004/mdflow/extension/math"
@@ -22,6 +23,7 @@ import (
 
 // Every bundled capability and bundle satisfies both halves of the interface.
 var (
+	_ extension.Extension = alert.Alert
 	_ extension.Extension = table.Table
 	_ extension.Extension = strikethrough.Strikethrough
 	_ extension.Extension = math.Math
@@ -67,6 +69,11 @@ func TestEveryCapabilityShipsBothHalves(t *testing.T) {
 			"Resource reference", resource.Resource, "[[doc]]\n",
 			"<p><span class=\"reference\" data-resource=\"doc\">doc</span></p>\n",
 		},
+		{
+			"Alert", alert.Alert, "> [!NOTE]\n> body\n",
+			"<div class=\"markdown-alert markdown-alert-note\">\n" +
+				"<p class=\"markdown-alert-title\">Note</p>\n<p>body</p>\n</div>\n",
+		},
 		{"RawHTML escapes", rawhtml.RawHTML, "<b>x</b>\n", "<p>&lt;b&gt;x&lt;/b&gt;</p>\n"},
 	}
 
@@ -102,7 +109,8 @@ func TestSyntaxWithoutOutputRendersNoMarkup(t *testing.T) {
 // raw HTML after autolink on `<`).
 func TestAllRendersEveryFlavour(t *testing.T) {
 	src := "# T\n\n~~strike~~ and $x$ and #tag and ==mark== and ~sub~ and ^sup^ and ||spoiler||\n\n" +
-		"[[ref]] and <https://go.dev>\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] task\n"
+		"[[ref]] and <https://go.dev>\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n- [x] task\n\n" +
+		"> [!TIP]\n> Use the bundle.\n"
 	got := all.New().HTML(src)
 	for _, want := range []string{
 		"<del>strike</del>",
@@ -116,10 +124,35 @@ func TestAllRendersEveryFlavour(t *testing.T) {
 		`<a href="https://go.dev">https://go.dev</a>`,
 		"<table>",
 		`<input type="checkbox" checked disabled />`,
+		"<div class=\"markdown-alert markdown-alert-tip\">\n" +
+			"<p class=\"markdown-alert-title\">Tip</p>\n<p>Use the bundle.</p>\n</div>\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("all.New() output missing %q\n got: %q", want, got)
 		}
+	}
+}
+
+func TestAlertContainerBoundaries(t *testing.T) {
+	const alertBody = "<div class=\"markdown-alert markdown-alert-note\">\n" +
+		"<p class=\"markdown-alert-title\">Note</p>\n<p>body</p>\n</div>\n"
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"indented marker", ">     [!NOTE]\n> body\n", "<blockquote>\n<pre><code>[!NOTE]\n</code></pre>\n<p>body</p>\n</blockquote>\n"},
+		{"blank before outside", "> [!NOTE]\n>\noutside\n", "<blockquote>\n<p>[!NOTE]</p>\n</blockquote>\n<p>outside</p>\n"},
+		{"valid alert", "> [!NOTE]\n> body\n", alertBody},
+		{"outside after alert", "> [!NOTE]\n> body\n>\noutside\n", alertBody + "<p>outside</p>\n"},
+	}
+	p := all.New()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.src); got != tc.want {
+				t.Errorf("HTML(%q) = %q, want %q", tc.src, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -132,8 +165,8 @@ func TestBuilderMatchesAllNew(t *testing.T) {
 	}
 }
 
-// GFM is a strict subset: tables, strikethrough and task lists on; Memos syntax
-// off.
+// GFM enables its own capabilities. GitHub alerts and Memos syntax are
+// available through all.New.
 func TestGFMBundleIsSubset(t *testing.T) {
 	p := mdflow.New(mdflow.WithOnly(gfm.GFM))
 	if got, want := p.HTML("~~gone~~\n"), "<p><del>gone</del></p>\n"; got != want {
@@ -143,5 +176,8 @@ func TestGFMBundleIsSubset(t *testing.T) {
 	// after the '#', so CommonMark does not read it as a heading either.)
 	if got, want := p.HTML("#tag\n"), "<p>#tag</p>\n"; got != want {
 		t.Errorf("non-GFM syntax should be off: got %q want %q", got, want)
+	}
+	if got, want := p.HTML("> [!NOTE]\n> body\n"), "<blockquote>\n<p>[!NOTE]\nbody</p>\n</blockquote>\n"; got != want {
+		t.Errorf("expected ordinary blockquote in GFM: got %q want %q", got, want)
 	}
 }
