@@ -148,7 +148,7 @@ var explicit = mdflow.NewWith(            // exactly the named profile
     parser.New(),                         // built-ins; intentionally HTML-blind
     html.NewRenderer(),
     rawhtml.RawHTML,                      // completes CommonMark safely
-    gfm.GFM,                              // tables + strikethrough + task lists
+    gfm.GFM,                              // tables + strikethrough + task lists + autolink literals
 )
 ```
 
@@ -568,7 +568,7 @@ inline and reference links/images, autolinks, raw HTML blocks and inlines, and
 hard/soft line breaks. Raw HTML is recognised through an extension capability
 and escaped by default.
 
-**Bundled flavours (`all.New`)** — GFM tables, strikethrough and task lists;
+**Bundled flavours (`all.New`)** — GFM tables, strikethrough, task lists and autolink literals;
 Memos math blocks, embeds, inline math, hashtags, highlight, subscript,
 superscript, spoilers and wiki-style resources. Task-list markers belong to the
 GFM extension and are not part of the core token vocabulary. The official GFM

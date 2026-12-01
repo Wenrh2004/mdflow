@@ -4,6 +4,7 @@ use (
 	.
 	./all
 	./bench
+	./extension/autolink
 	./extension/gfm
 	./extension/hashtag
 	./extension/math

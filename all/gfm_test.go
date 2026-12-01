@@ -8,7 +8,7 @@ import (
 	"github.com/Wenrh2004/mdflow/all"
 )
 
-// The GFM constructs — tables, strikethrough and task lists — exercised through
+// The GFM constructs — tables, strikethrough, task lists and autolink literals — exercised through
 // the full-syntax bundle. They live outside the CommonMark profile in their own
 // extension modules.
 func TestGFMSyntax(t *testing.T) {
@@ -40,6 +40,21 @@ func TestGFMSyntax(t *testing.T) {
 			"pipe without delimiter row stays a paragraph",
 			"| a | b |\nnot a table\n",
 			"<p>| a | b |\nnot a table</p>\n",
+		},
+		{
+			"autolink www",
+			"www.commonmark.org\n",
+			`<p><a href="http://www.commonmark.org">www.commonmark.org</a></p>` + "\n",
+		},
+		{
+			"email in explicit link label",
+			"[foo@bar.baz](url)\n",
+			`<p><a href="url">foo@bar.baz</a></p>` + "\n",
+		},
+		{
+			"email in reference link label",
+			"[foo@bar.baz][x]\n\n[x]: https://example.com\n",
+			`<p><a href="https://example.com">foo@bar.baz</a></p>` + "\n",
 		},
 	}
 

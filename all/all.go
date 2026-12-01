@@ -17,7 +17,7 @@ import (
 )
 
 // All is the explicit capability set used by [New]: safe CommonMark raw HTML,
-// GFM (tables, strikethrough, task lists), and Memos (math, hashtags,
+// GFM (tables, strikethrough, task lists, autolink literals), and Memos (math, hashtags,
 // typography, resources).
 //
 // The order is load-bearing — strikethrough must precede typography's subscript

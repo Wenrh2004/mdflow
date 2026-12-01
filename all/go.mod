@@ -10,6 +10,7 @@ require (
 )
 
 require (
+	github.com/Wenrh2004/mdflow/extension/autolink v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/hashtag v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/math v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/resource v0.1.0 // indirect
