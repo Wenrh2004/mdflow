@@ -4,6 +4,8 @@
 *.out
 /coverage-report/
 /benchstat-report/
+/cmark-gfm-report/
+/.local/cmark-gfm/
 .DS_Store
 # go workspace sum (local dev only)
 go.work.sum

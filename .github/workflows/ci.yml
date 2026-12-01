@@ -94,6 +94,33 @@ jobs:
           name: benchstat-report
           path: benchstat-report/
 
+  cmark-gfm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+      - name: install CMake if needed
+        run: |
+          if ! command -v cmake >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y cmake
+          fi
+      - name: compare normalised HTML with cmark-gfm
+        run: |
+          status=0
+          scripts/cmark-gfm-compare.sh || status=$?
+          if [ -f cmark-gfm-report/summary.md ]; then
+            cat cmark-gfm-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('cmark-gfm-report/summary.md') != ''
+        with:
+          name: cmark-gfm-report
+          path: cmark-gfm-report/
+
   lint:
     needs: modules
     runs-on: ubuntu-latest
