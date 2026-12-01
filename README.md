@@ -599,6 +599,13 @@ token vocabulary. The official GFM 0.29 suite runs in the GFM module. The
 known gaps are listed in
 [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json).
 
+**Math** uses Pandoc dollar rules, so prices such as `cost $5 and $10` stay
+prose. It also recognises `\(…\)` and `\[…\]`. Enable it with `math.Math`,
+`memos.Memos` or `all.New()`. The default `mdflow.New()` leaves math disabled.
+See the [math extension](extension/math) for delimiter rules and rendering.
+The planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9)
+should include this capability.
+
 **CJK-friendly Markdown** is available through the opt-in [`cjk.Friendly`](extension/cjk)
 capability. It adapts emphasis around CJK punctuation and suppresses soft breaks
 between CJK characters. `mdflow.New()` and `all.New()` leave it disabled. The
