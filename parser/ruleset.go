@@ -65,6 +65,17 @@ type InlineRule interface {
 	Match(s *InlineState) bool
 }
 
+// EmphasisFlanking decides whether a delimiter run can open or close emphasis.
+// The run occupies src[start:start+length] in bytes, and delimiter is '*' or '_'.
+// A nil hook uses CommonMark 0.31.2 flanking.
+type EmphasisFlanking func(src string, start, length int, delimiter byte) (canOpen, canClose bool)
+
+// SoftBreakPolicy reports whether the soft line break at src[start:end] should
+// be kept as a SoftBreak token. The byte offsets refer to the inline source,
+// which still includes any trailing spaces and tabs trimmed from the text.
+// A nil hook keeps every soft break. Hard breaks bypass the policy.
+type SoftBreakPolicy func(src string, start, end int) bool
+
 // inlinePost is whole-sequence inline post-processing (emphasis pairing).
 type inlinePost interface {
 	process(state *InlineState) int
@@ -156,8 +167,10 @@ func (c *RuleSet) Clone() *RuleSet {
 		finalisers:      make(map[token.Tag]finalise, len(c.finalisers)),
 		documentClosers: append([]func(*BlockState){}, c.documentClosers...),
 		inline: &InlineRules{
-			post:     append([]inlinePost(nil), c.inline.post...),
-			triggers: c.inline.triggers,
+			post:             append([]inlinePost(nil), c.inline.post...),
+			triggers:         c.inline.triggers,
+			emphasisFlanking: c.inline.emphasisFlanking,
+			softBreakPolicy:  c.inline.softBreakPolicy,
 		},
 	}
 	for k, v := range c.finalisers {
@@ -207,6 +220,14 @@ func (c *RuleSet) PrependInlineRule(r InlineRule) {
 		c.inline.triggers[t] = true
 	}
 }
+
+// SetEmphasisFlanking installs fn during construction of the rule set.
+// The hook must be safe for concurrent use once the rule set is shared.
+func (c *RuleSet) SetEmphasisFlanking(fn EmphasisFlanking) { c.inline.emphasisFlanking = fn }
+
+// SetSoftBreakPolicy installs fn during construction of the rule set.
+// The hook must be safe for concurrent use once the rule set is shared.
+func (c *RuleSet) SetSoftBreakPolicy(fn SoftBreakPolicy) { c.inline.softBreakPolicy = fn }
 
 // AddContinuation registers a handler that can claim lines for a multi-line
 // leaf. Handlers are tried in registration order before the leaf rules run.

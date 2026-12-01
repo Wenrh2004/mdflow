@@ -59,17 +59,21 @@ func (hardBreakRule) Match(s *InlineState) bool {
 	return false
 }
 
-// softBreakRule preserves an ordinary line ending as its own inline event.
+// softBreakRule handles line endings and their optional suppression.
 type softBreakRule struct{}
 
 func (softBreakRule) Name() string     { return "soft_break" }
 func (softBreakRule) Triggers() []byte { return []byte{'\n'} }
 func (softBreakRule) Match(s *InlineState) bool {
-	node := token.SoftBreak
 	if s.trimTrailingWhitespace() >= 2 {
-		node = token.HardBreak
+		s.Emit(token.Inline{Node: token.HardBreak})
+	} else if policy := s.parser.softBreakPolicy; policy == nil || policy(s.src, s.pos, s.pos+1) {
+		s.Emit(token.Inline{Node: token.SoftBreak})
+	} else {
+		s.flush()
+		s.appendItem(inlineItem{tok: token.Inline{Node: softBreakBoundary}})
+		s.suppressedSoftBreak = true
 	}
-	s.Emit(token.Inline{Node: node})
 	s.pos++
 	return true
 }
@@ -338,7 +342,12 @@ func (emphasisRule) Match(s *InlineState) bool {
 	src, i := s.src, s.pos
 	c := src[i]
 	n := runLength(src, i, c)
-	canOpen, canClose := scanEmphasisFlanking(src, i, n, c)
+	var canOpen, canClose bool
+	if flanking := s.parser.emphasisFlanking; flanking != nil {
+		canOpen, canClose = flanking(src, i, n, c)
+	} else {
+		canOpen, canClose = scanEmphasisFlanking(src, i, n, c)
+	}
 	s.addDelimiter(c, n, canOpen, canClose)
 	s.pos += n
 	return true

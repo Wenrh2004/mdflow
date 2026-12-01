@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,17 +18,19 @@ import (
 // tokens and pending delimiter runs, then a second pass (emphasisPost) that
 // pairs `*`/`_` runs into <em>/<strong> using a delimiter stack.
 
-// InlineRules is stateless and safe to share across goroutines.
+// InlineRules is immutable once built and safe to share across goroutines.
 //
 // statePool recycles InlineState (including its scratch arrays), so a document
 // with hundreds of leaf blocks shares a handful of buffers instead of
 // allocating per block. triggers is a bitmap of "bytes that could start an
 // inline construct", which powers the no-markup fast path.
 type InlineRules struct {
-	rules     [256][]InlineRule // dense: indexed per input byte on the hot loop
-	post      []inlinePost
-	triggers  [256]bool
-	statePool sync.Pool
+	rules            [256][]InlineRule // dense: indexed per input byte on the hot loop
+	post             []inlinePost
+	triggers         [256]bool
+	emphasisFlanking EmphasisFlanking
+	softBreakPolicy  SoftBreakPolicy
+	statePool        sync.Pool
 }
 
 // Parse turns leaf-block text into a flat inline token stream.
@@ -122,6 +125,7 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	s.autolink.reset()
 	s.backticks.reset()
 	s.imageDepth, s.work = 0, 0
+	s.suppressedSoftBreak = false
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -176,6 +180,9 @@ func finishInlineState(s *InlineState, dst []token.Inline) ([]token.Inline, int)
 		p.flatten(s)
 	}
 	out := flattenItems(s, dst)
+	if s.suppressedSoftBreak {
+		out = slices.DeleteFunc(out, func(tok token.Inline) bool { return tok.Node == softBreakBoundary })
+	}
 	work := s.work
 	// Safe to recycle: `out`'s tokens and their strings do not alias s.items or
 	// s.text (text was copied out by flush). A recursive call during the scan
@@ -353,7 +360,8 @@ type InlineState struct {
 	// literal text, exactly as a sealed document would, without touching the
 	// shared resolver. It is how the streaming seal-undefined policy resolves a
 	// blocked cursor early while forward definitions elsewhere still work.
-	sealLocal bool
+	sealLocal           bool
+	suppressedSoftBreak bool
 }
 
 type inlineMemoSlot struct {
@@ -671,6 +679,10 @@ func (s *InlineState) addBracket(item int, image bool) {
 	s.bracketTop = index
 	s.work++
 }
+
+// softBreakBoundary is an internal item that keeps text on either side of a
+// suppressed newline separate during coalescing. It never becomes an event.
+const softBreakBoundary token.Node = 255
 
 func flattenItems(s *InlineState, dst []token.Inline) []token.Inline {
 	out := dst[:0]

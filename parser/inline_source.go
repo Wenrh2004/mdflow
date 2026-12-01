@@ -213,6 +213,10 @@ func (p *inlineSource) flatten(s *InlineState) {
 		if item.removed || item.delimiterChar != 0 && item.delimiterLen == 0 {
 			continue
 		}
+		if item.tok.Node == softBreakBoundary {
+			previousText = false
+			continue
+		}
 		text := item.delimiterChar != 0 || item.tok.Node == token.Text
 		r := p.items[i]
 		if previousText && text {

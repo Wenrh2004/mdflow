@@ -6,6 +6,7 @@ use (
 	./bench
 	./extension/alert
 	./extension/autolink
+	./extension/cjk
 	./extension/footnote
 	./extension/gfm
 	./extension/hashtag
