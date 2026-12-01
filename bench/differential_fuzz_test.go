@@ -101,9 +101,23 @@ type fatalHelper interface {
 	Fatalf(format string, args ...any)
 }
 
+// ClusterFuzzLite ships the fixture tree beside the executable so its build
+// checks and fuzz runs can relocate the binaries. Go tests run from bench/.
+func readGoldmarkFixture(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if !os.IsNotExist(err) {
+		return data, err
+	}
+	executable, exeErr := os.Executable()
+	if exeErr != nil {
+		return nil, err
+	}
+	return os.ReadFile(filepath.Join(filepath.Dir(executable), "fixtures", "bench", path))
+}
+
 func loadApprovedGoldmarkDiffs(t fatalHelper, path string) map[string]goldmarkApprovedDiff {
 	t.Helper()
-	raw, err := os.ReadFile(path)
+	raw, err := readGoldmarkFixture(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
@@ -126,7 +140,7 @@ func loadApprovedGoldmarkDiffs(t fatalHelper, path string) map[string]goldmarkAp
 
 func loadCommonMarkSpec(t fatalHelper) []commonMarkExample {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "testdata", "spec.json"))
+	raw, err := readGoldmarkFixture(filepath.Join("..", "testdata", "spec.json"))
 	if err != nil {
 		t.Fatalf("read CommonMark spec.json: %v", err)
 	}
@@ -156,7 +170,7 @@ func loadEnabledGFMSpec(t fatalHelper) []gfmSpecExample {
 }
 
 func parseGFMSpec(path string) (enabled []gfmSpecExample, total int, err error) {
-	raw, err := os.ReadFile(path)
+	raw, err := readGoldmarkFixture(path)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -251,6 +265,24 @@ var goldmarkAlignStyle = regexp.MustCompile(`style="text-align:\s*(left|center|r
 // spacesBeforeBR matches residual spaces goldmark's GFM renderer leaves
 // before a hard break. CommonMark and mdflow emit only <br>.
 var spacesBeforeBR = regexp.MustCompile(` +<br>`)
+
+// normalizeHTML removes inter-tag whitespace and XHTML self-closing slashes.
+func normalizeHTML(s string) string {
+	s = strings.ReplaceAll(s, " />", ">")
+	s = strings.ReplaceAll(s, "/>", ">")
+	var b strings.Builder
+	for _, line := range strings.Split(s, "\n") {
+		b.WriteString(strings.TrimSpace(line))
+	}
+	s = b.String()
+	for {
+		t := strings.ReplaceAll(strings.ReplaceAll(s, "> <", "><"), ">  <", "><")
+		if t == s {
+			return s
+		}
+		s = t
+	}
+}
 
 func normalizedOracleHTML(s string) string {
 	// goldmark may pass invalid UTF-8 through into the HTML; CommonMark

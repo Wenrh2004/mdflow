@@ -650,6 +650,12 @@ Package-local `-cover` understates coverage for packages such as `renderer/html`
 whose code also runs in tests elsewhere in the core module. Run `make coverage`
 to generate the report locally in `coverage-report/`.
 
+ClusterFuzzLite configuration lives in [`.clusterfuzzlite/`](.clusterfuzzlite/)
+and the `cflite_*` GitHub Actions workflows. The nightly batch run includes the
+Goldmark differential targets. A path-filtered ClusterFuzzLite PR run exercises
+the core and `all` targets. Ordinary PR CI still uses the existing Go fuzz job
+with 20 seconds per target, the same budget as `make fuzz`.
+
 The suite pins the properties the design claims: chunked streaming is
 byte-identical to batch parsing at every chunk size; a middleware chain and the
 no-middleware fast path produce identical markup; a derived parser never mutates

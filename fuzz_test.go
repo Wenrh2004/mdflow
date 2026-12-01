@@ -1,11 +1,9 @@
-package mdflow_test
+package mdflow
 
 import (
 	"strings"
 	"testing"
 	"unicode/utf8"
-
-	"github.com/Wenrh2004/mdflow"
 )
 
 // fuzzSeeds are inputs worth starting every target from: the trigger bytes, the
@@ -41,7 +39,7 @@ func FuzzHTML(f *testing.F) {
 	for _, s := range fuzzSeeds {
 		f.Add(s)
 	}
-	p := mdflow.New()
+	p := New()
 	f.Fuzz(func(t *testing.T, src string) {
 		got := p.HTML(src)
 		if b := p.HTMLBytes([]byte(src)); b != got {
@@ -62,7 +60,7 @@ func FuzzStreamMatchesBatch(f *testing.F) {
 		f.Add(s, 3)
 		f.Add(s, 7)
 	}
-	p := mdflow.New()
+	p := New()
 	f.Fuzz(func(t *testing.T, src string, chunk int) {
 		if chunk <= 0 {
 			chunk = 1
@@ -92,7 +90,7 @@ func FuzzText(f *testing.F) {
 	for _, s := range fuzzSeeds {
 		f.Add(s)
 	}
-	p := mdflow.New()
+	p := New()
 	f.Fuzz(func(t *testing.T, src string) {
 		out := p.Text(src)
 		if !utf8.ValidString(out) {

@@ -1,0 +1,48 @@
+name: ClusterFuzzLite PR fuzzing
+
+on:
+  pull_request:
+    paths:
+      - '.clusterfuzzlite/**'
+      - '.github/workflows/cflite_*.yml'
+      - '*.go'
+      - 'go.mod'
+      - 'go.work'
+      - 'go.work.sum'
+      - 'all/**/*.go'
+      - 'bench/differential_fuzz_test.go'
+      - 'extension/**/*.go'
+      - 'internal/**/*.go'
+      - 'iterx/**/*.go'
+      - 'parser/**/*.go'
+      - 'renderer/**/*.go'
+      - 'token/**/*.go'
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build fuzzers
+        uses: google/clusterfuzzlite/actions/build_fuzzers@v1
+        env:
+          CFL_EXTRA_SKIP_GOLDMARK: '1'
+        with:
+          language: go
+          sanitizer: address
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          keep-unaffected-fuzz-targets: true
+      - name: Run fuzzers
+        uses: google/clusterfuzzlite/actions/run_fuzzers@v1
+        with:
+          language: go
+          sanitizer: address
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 60
+          mode: code-change
