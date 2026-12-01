@@ -88,9 +88,12 @@ type BlockState struct {
 	holdingLists bool
 	listDepth    int
 	references   referenceResolver
+	document     *documentState
 }
 
-func newBlockState(rules *RuleSet) *BlockState { return &BlockState{rules: rules} }
+func newBlockState(rules *RuleSet) *BlockState {
+	return &BlockState{rules: rules, document: &documentState{}}
+}
 
 // Reset rewinds the state for reuse from a pool, keeping backing arrays while
 // clearing every slot that could otherwise retain the consumed document.
@@ -111,6 +114,7 @@ func (s *BlockState) reset(rules *RuleSet) {
 	s.holdingLists = false
 	s.listDepth = 0
 	s.references.reset()
+	*s.document = documentState{}
 }
 
 // feedLine feeds one line (without its newline) and returns the block events it
@@ -230,7 +234,20 @@ func (s *BlockState) closeAll() []token.BlockEvent {
 // sealReferences declares that no later definition can appear. Document
 // drivers call it only after closeAll has closed the final paragraph and
 // registered every definition it contains.
-func (s *BlockState) sealReferences() { s.references.seal() }
+func (s *BlockState) sealReferences() {
+	s.references.seal()
+	if s.document != nil {
+		s.document.sealed = true
+	}
+}
+
+func (s *BlockState) trailingEvents() []token.BlockEvent {
+	s.releaseEvents()
+	for _, closeDocument := range s.rules.documentClosers {
+		closeDocument(s)
+	}
+	return s.events
+}
 
 // heldCount reports how many held events a streaming consumer can cache by
 // position. An unresolved quoted container's open may turn into a blockquote
@@ -242,16 +259,21 @@ func (s *BlockState) heldCount() int {
 	return len(s.held)
 }
 
-// referenceFingerprint is an order-independent hash of every link reference
-// definition — label, destination and title. A streaming consumer uses it as a
-// version: it changes whenever a definition is added or its value differs (as a
-// definition still being typed in a partial line can differ between snapshots),
-// which is exactly when an earlier reference may render differently.
+// referenceFingerprint versions provisional rendering with an order-independent
+// hash of link reference definitions and registered extension kinds and keys.
 func (s *BlockState) referenceFingerprint() uint64 {
 	var sum uint64
 	for label, def := range s.references.definitions {
 		h := fnvHash(fnvHash(fnvHash(fnvOffset, label), def.destination), def.title)
 		sum += h // summation is commutative, so map iteration order does not matter
+	}
+	if s.document != nil {
+		for kind, entries := range s.document.definitions {
+			h := fnvHash(fnvOffset, kind)
+			for key := range entries {
+				sum += fnvHash(h, key)
+			}
+		}
 	}
 	return sum
 }
@@ -288,7 +310,7 @@ func (s *BlockState) appendInline(dst []token.Inline, leaf token.Leaf) ([]token.
 	}
 	switch leaf.Node {
 	case token.Heading, token.Paragraph, token.CustomLeaf:
-		tokens, cursor, _ := s.rules.inline.startContext(dst, leaf.Content, leaf.Context, &s.references)
+		tokens, cursor, _ := s.rules.inline.startContext(dst, leaf.Content, leaf.Context, &s.references, s.document)
 		return tokens, cursor
 	default:
 		return nil, nil

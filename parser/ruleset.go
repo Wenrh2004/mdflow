@@ -60,7 +60,8 @@ type InlineRule interface {
 	// Triggers returns the bytes that activate this rule (e.g. '`', '[', '*').
 	// The scanner only attempts the rule when it sees one of them.
 	Triggers() []byte
-	// Match tries to parse at s.Pos(); on success it advances s and returns true.
+	// Match tries to parse at s.Pos(). On success it returns true and either
+	// advances the scan or calls [InlineState.Suspend].
 	Match(s *InlineState) bool
 }
 
@@ -85,7 +86,8 @@ type RuleSet struct {
 	// finalisers turn a multi-event accumulating leaf into block events when it
 	// closes. Keyed by the leaf's tag, so the core state machine can close a
 	// table (or anything shaped like one) without knowing what a table is.
-	finalisers map[token.Tag]finalise
+	finalisers      map[token.Tag]finalise
+	documentClosers []func(s *BlockState)
 }
 
 // Continuation claims the current line for an already-open multi-line leaf.
@@ -147,11 +149,12 @@ func New() *RuleSet {
 // are stateless and shared.
 func (c *RuleSet) Clone() *RuleSet {
 	out := &RuleSet{
-		containerRules: append([]ContainerRule(nil), c.containerRules...),
-		leafRules:      append([]LeafRule(nil), c.leafRules...),
-		paragraph:      c.paragraph,
-		continuations:  append([]Continuation(nil), c.continuations...),
-		finalisers:     make(map[token.Tag]finalise, len(c.finalisers)),
+		containerRules:  append([]ContainerRule(nil), c.containerRules...),
+		leafRules:       append([]LeafRule(nil), c.leafRules...),
+		paragraph:       c.paragraph,
+		continuations:   append([]Continuation(nil), c.continuations...),
+		finalisers:      make(map[token.Tag]finalise, len(c.finalisers)),
+		documentClosers: append([]func(*BlockState){}, c.documentClosers...),
 		inline: &InlineRules{
 			post:     append([]inlinePost(nil), c.inline.post...),
 			triggers: c.inline.triggers,
@@ -208,6 +211,13 @@ func (c *RuleSet) PrependInlineRule(r InlineRule) {
 // AddContinuation registers a handler that can claim lines for a multi-line
 // leaf. Handlers are tried in registration order before the leaf rules run.
 func (c *RuleSet) AddContinuation(fn Continuation) { c.continuations = append(c.continuations, fn) }
+
+// AddDocumentCloser registers a hook that can emit trailing events after the
+// document is sealed and all earlier inlines have finished. Hooks run in
+// registration order.
+func (c *RuleSet) AddDocumentCloser(fn func(s *BlockState)) {
+	c.documentClosers = append(c.documentClosers, fn)
+}
 
 // AddFinalise registers the finaliser for an accumulating leaf tag. fn runs when
 // a leaf opened with that tag closes, receiving the buffered lines and the

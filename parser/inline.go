@@ -63,7 +63,7 @@ func (p *InlineRules) ParseWork(src string) ([]token.Inline, int) {
 
 func (p *InlineRules) parseContext(src string, context token.InlineContext) ([]token.Inline, int) {
 	refs := referenceResolver{sealed: true}
-	out, cursor, work := p.startContext(nil, src, context, &refs)
+	out, cursor, work := p.startContext(nil, src, context, &refs, nil)
 	if cursor == nil {
 		return out, work
 	}
@@ -82,6 +82,7 @@ func (p *InlineRules) startContext(
 	src string,
 	context token.InlineContext,
 	refs *referenceResolver,
+	document *documentState,
 ) ([]token.Inline, *inlineCursor, int) {
 	// Fast path: most prose contains no inline trigger byte at all. Emit a
 	// single text token aliasing src (zero copy) and skip the item sequence,
@@ -100,6 +101,7 @@ func (p *InlineRules) startContext(
 		s = &InlineState{parser: p}
 	}
 	s.src, s.pos, s.context, s.refs, s.items, s.text = src, 0, context, refs, s.items[:0], s.text[:0]
+	s.document = document
 	s.textFrom = -1
 	s.head, s.tail = noInlineIndex, noInlineIndex
 	s.delimiters = s.delimiters[:0]
@@ -124,7 +126,7 @@ func (p *InlineRules) startContext(
 }
 
 func runInlineState(s *InlineState) bool {
-	if s.waiting && !s.resumePendingReference() {
+	if s.waiting && !s.resumePending() {
 		return false
 	}
 	rules, triggers := &s.parser.rules, &s.parser.triggers
@@ -180,6 +182,7 @@ func releaseInlineState(s *InlineState) {
 	s.src = ""
 	s.context = 0
 	s.refs = nil
+	s.document = nil
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -270,8 +273,10 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	}
 	if block == nil {
 		cloned.refs = nil
+		cloned.document = nil
 	} else {
 		cloned.refs = &block.references
+		cloned.document = block.document
 	}
 	return &inlineCursor{state: &cloned}
 }
@@ -328,6 +333,7 @@ type InlineState struct {
 	context           token.InlineContext
 	memos             []inlineMemoSlot
 	refs              *referenceResolver
+	document          *documentState
 	pending           pendingReference
 	waiting           bool
 	// sealLocal forces an unresolved reference in this one parse to fall back to
@@ -349,6 +355,9 @@ func (s *InlineState) Src() string { return s.src }
 
 // Pos returns the current scan offset.
 func (s *InlineState) Pos() int { return s.pos }
+
+// AtImageOpener reports whether Pos is at the '[' of an active image opener.
+func (s *InlineState) AtImageOpener() bool { return s.imageBangAt == s.pos }
 
 // IsInLinkLabel reports whether a link or image opener is on the bracket stack,
 // including inactive link openers.
@@ -536,8 +545,32 @@ type bracket struct {
 
 type pendingReference struct {
 	key          string
+	kind         string
 	bracketIndex int
 	after        int
+	extension    bool
+}
+
+// Suspend pauses the scan until the definition appears or the parse is sealed.
+// Call it only when the definition is missing and [Definitions.Sealed] is false.
+// Match must return true without emitting or advancing past the trigger. The
+// same rule is tried again at that position on resume.
+func (s *InlineState) Suspend(kind, key string) {
+	s.pending = pendingReference{kind: kind, key: key, extension: true}
+	s.waiting = true
+}
+
+func (s *InlineState) resumePending() bool {
+	pending := s.pending
+	if !pending.extension {
+		return s.resumePendingReference()
+	}
+	if _, ok := s.document.lookup(pending.kind, pending.key); !ok && !s.definitionsView().Sealed() {
+		return false
+	}
+	s.waiting = false
+	s.pending = pendingReference{}
+	return true
 }
 
 func (s *InlineState) observeSettledToken(tok token.Inline) {

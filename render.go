@@ -114,13 +114,13 @@ func (p *Parser) renderEvents(w renderer.Writer, seq iter.Seq[Event]) {
 		case e.Type == EnterEvent:
 			p.cfg.Renderer.RenderContainer(w, token.BlockEvent{
 				Type: token.OpenBlock, Container: e.Node, Tag: e.Tag, Seq: e.Seq,
-				Ordered: e.Ordered, Start: e.Start, Tight: e.Tight,
+				Leaf: token.Leaf{Info: e.Info}, Ordered: e.Ordered, Start: e.Start, Tight: e.Tight,
 				Newline: e.Newline, Align: e.Align,
 			})
 		case e.Type == LeaveEvent:
 			p.cfg.Renderer.RenderContainer(w, token.BlockEvent{
 				Type: token.CloseBlock, Container: e.Node, Tag: e.Tag, Seq: e.Seq,
-				Ordered: e.Ordered, Start: e.Start, Tight: e.Tight,
+				Leaf: token.Leaf{Info: e.Info}, Ordered: e.Ordered, Start: e.Start, Tight: e.Tight,
 				Newline: e.Newline, Align: e.Align,
 			})
 		}
