@@ -2,6 +2,7 @@
 *.test
 # coverage output
 *.out
+/coverage-report/
 .DS_Store
 # go workspace sum (local dev only)
 go.work.sum
