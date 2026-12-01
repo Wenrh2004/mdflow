@@ -43,6 +43,10 @@ type Block interface {
 	Total() int
 	// Clone snapshots the machine for a speculative (provisional) parse.
 	Clone() Block
+	// SetSpeculativeInline enables tentative inline completion on a snapshot.
+	SetSpeculativeInline(bool)
+	// PrepareProvisional runs snapshot hooks before closing the open blocks.
+	PrepareProvisional()
 	// Reset rewinds the machine for reuse from a pool.
 	Reset()
 }

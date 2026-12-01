@@ -53,6 +53,7 @@ var Table = extension.Capability{
 func Syntax(p *parser.RuleSet) {
 	p.AddLeafRule(tableRule{})
 	p.AddContinuation(continueTable)
+	p.AddProvisionalPrepare(holdHeader)
 	parser.AddFinalise(p, tableTag, finaliseTable)
 }
 
@@ -70,6 +71,22 @@ func IsTable(e mdflow.Event) bool {
 
 // ---- syntax ----
 
+func holdHeader(s *parser.BlockState) {
+	if _, ok := possibleHeader(s); ok {
+		s.DiscardOpenParagraph()
+	}
+}
+
+// A paragraph's leading link reference definitions do not count towards its
+// header. Promotion and provisional hold-back both retain those definitions.
+func possibleHeader(s *parser.BlockState) (string, bool) {
+	lines := s.OpenParagraphContent()
+	if len(lines) == 1 && strings.ContainsRune(lines[0], '|') {
+		return lines[0], true
+	}
+	return "", false
+}
+
 // tableRule starts a table when the current line is a delimiter row agreeing
 // with a single-line open paragraph above it. It peeks at that paragraph rather
 // than buffering the document, which keeps the parser single-pass.
@@ -82,18 +99,15 @@ func (tableRule) Open(s *parser.BlockState, in parser.Line) bool {
 	if s.AccumulatorTag() == tableTag {
 		return false // an open table's rows are claimed by continueTable
 	}
-	// The header is the paragraph's one line of content. Link reference
-	// definitions above it do not count: PromoteParagraph registers them with
-	// the document, as cmark-gfm does.
-	lines := s.OpenParagraphContent()
-	if len(lines) != 1 || !strings.ContainsRune(lines[0], '|') {
+	header, ok := possibleHeader(s)
+	if !ok {
 		return false
 	}
 	aligns, ok := parseDelimiterRow(line)
 	if !ok {
 		return false
 	}
-	if countCells(lines[0]) != len(aligns) {
+	if countCells(header) != len(aligns) {
 		return false
 	}
 	// Absorb the paragraph as the header, then accumulate body rows onto it.

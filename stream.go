@@ -35,6 +35,7 @@ type Stream struct {
 	blocks  int             // final count retained after the driver is released
 	closed  bool
 
+	speculativeTail    bool
 	sealUndefinedAfter int // streaming seal-undefined policy; 0 keeps strict
 
 	// provCache memoises the rendered bytes of each event Provisional emits,
@@ -113,6 +114,22 @@ func provSignatureOf(ev token.BlockEvent) provSignature {
 
 // StreamOption configures an incremental parse session.
 type StreamOption func(*Stream)
+
+// SpeculativeTail changes only [Stream.Provisional] (and [Writer.Provisional]).
+// Feed, Finish and Writer.Close are unaffected. The snapshot completes open
+// emphasis, code spans and enabled strikethrough, highlight and math spans
+// with content. A single dollar followed by a digit and the typography
+// wrappers for subscript, superscript and spoiler are left alone.
+//
+// Links and images are completed only after ](, using the destination so far
+// (even if empty or missing its closing angle bracket) and dropping any
+// incomplete title. Normal URL handling still applies. When tables are
+// enabled, any single-line open paragraph containing a pipe is withheld until
+// a following line decides whether it is a table header. Finish applies the
+// normal parse, so unclosed syntax can return to literal text.
+func SpeculativeTail() StreamOption {
+	return func(s *Stream) { s.speculativeTail = true }
+}
 
 // SealUndefinedReferencesAfter commits an unresolved shortcut reference or
 // extension reference as literal text once n block events queue behind it.
@@ -198,7 +215,7 @@ func (s *Stream) Feed(chunk string) string {
 // as if the current prefix ended now, which resolves open-list tightness and
 // every other EOF-dependent decision without changing the live parse. Events
 // already returned by Feed are absent from the snapshot's buffers, so they are
-// never repeated.
+// never repeated. [SpeculativeTail] opts into tentative syntax completion.
 //
 // While a list holds its events open, the tail Provisional renders grows with
 // the list, so repeated calls reuse a per-event render cache for the unchanged
@@ -245,6 +262,9 @@ func (s *Stream) Provisional() string {
 func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 	driver := s.driver.clone()
 	defer driver.Release()
+	if s.speculativeTail {
+		driver.blocks.SetSpeculativeInline(true)
+	}
 	var b strings.Builder
 	idx := 0
 	render := func(ev token.BlockEvent, inlines []token.Inline) bool {
@@ -276,6 +296,9 @@ func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 	}
 	if pending := s.pending.String(); pending != "" {
 		driver.FeedLine(pending, render)
+	}
+	if s.speculativeTail {
+		driver.blocks.PrepareProvisional()
 	}
 	driver.Close(render)
 	if idx < len(s.provCache) {

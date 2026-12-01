@@ -97,8 +97,9 @@ type RuleSet struct {
 	// finalisers turn a multi-event accumulating leaf into block events when it
 	// closes. Keyed by the leaf's tag, so the core state machine can close a
 	// table (or anything shaped like one) without knowing what a table is.
-	finalisers      map[token.Tag]finalise
-	documentClosers []func(s *BlockState)
+	finalisers          map[token.Tag]finalise
+	documentClosers     []func(s *BlockState)
+	provisionalPrepares []func(s *BlockState)
 }
 
 // Continuation claims the current line for an already-open multi-line leaf.
@@ -160,12 +161,13 @@ func New() *RuleSet {
 // are stateless and shared.
 func (c *RuleSet) Clone() *RuleSet {
 	out := &RuleSet{
-		containerRules:  append([]ContainerRule(nil), c.containerRules...),
-		leafRules:       append([]LeafRule(nil), c.leafRules...),
-		paragraph:       c.paragraph,
-		continuations:   append([]Continuation(nil), c.continuations...),
-		finalisers:      make(map[token.Tag]finalise, len(c.finalisers)),
-		documentClosers: append([]func(*BlockState){}, c.documentClosers...),
+		containerRules:      append([]ContainerRule(nil), c.containerRules...),
+		leafRules:           append([]LeafRule(nil), c.leafRules...),
+		paragraph:           c.paragraph,
+		continuations:       append([]Continuation(nil), c.continuations...),
+		finalisers:          make(map[token.Tag]finalise, len(c.finalisers)),
+		documentClosers:     append([]func(*BlockState){}, c.documentClosers...),
+		provisionalPrepares: append([]func(*BlockState){}, c.provisionalPrepares...),
 		inline: &InlineRules{
 			post:             append([]inlinePost(nil), c.inline.post...),
 			triggers:         c.inline.triggers,
@@ -238,6 +240,13 @@ func (c *RuleSet) AddContinuation(fn Continuation) { c.continuations = append(c.
 // registration order.
 func (c *RuleSet) AddDocumentCloser(fn func(s *BlockState)) {
 	c.documentClosers = append(c.documentClosers, fn)
+}
+
+// AddProvisionalPrepare registers a hook for speculative provisional snapshots.
+// Hooks run in registration order after the pending line is fed and before the
+// snapshot's blocks close.
+func (c *RuleSet) AddProvisionalPrepare(fn func(s *BlockState)) {
+	c.provisionalPrepares = append(c.provisionalPrepares, fn)
 }
 
 // AddFinalise registers the finaliser for an accumulating leaf tag. fn runs when

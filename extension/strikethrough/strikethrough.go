@@ -48,14 +48,19 @@ func (strikeRule) Match(s *parser.InlineState) bool {
 	if !strings.HasPrefix(src[i:], "~~") {
 		return false
 	}
-	closeIdx := strings.Index(src[i+2:], "~~")
-	if closeIdx < 0 {
-		return false
+	rest := src[i+2:]
+	end := strings.Index(rest, "~~")
+	width := 2
+	if end < 0 {
+		if !s.Speculative() || rest == "" {
+			return false
+		}
+		end, width = len(rest), 0
 	}
-	inner := s.Parse(src[i+2 : i+2+closeIdx])
+	inner := s.Parse(rest[:end])
 	s.Emit(token.Inline{Node: token.Custom, Tag: strikeTag})
 	s.EmitAll(inner)
 	s.Emit(token.Inline{Node: token.Custom, Tag: strikeTag, Close: true})
-	s.Advance(2 + closeIdx + 2)
+	s.Advance(2 + end + width)
 	return true
 }

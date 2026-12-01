@@ -66,7 +66,7 @@ func (p *InlineRules) ParseWork(src string) ([]token.Inline, int) {
 
 func (p *InlineRules) parseContext(src string, context token.InlineContext) ([]token.Inline, int) {
 	refs := referenceResolver{sealed: true}
-	out, cursor, work := p.startContext(nil, src, context, &refs, nil)
+	out, cursor, work := p.startContext(nil, src, context, &refs, nil, false)
 	if cursor == nil {
 		return out, work
 	}
@@ -86,6 +86,7 @@ func (p *InlineRules) startContext(
 	context token.InlineContext,
 	refs *referenceResolver,
 	document *documentState,
+	speculative bool,
 ) ([]token.Inline, *inlineCursor, int) {
 	// Fast path: most prose contains no inline trigger byte at all. Emit a
 	// single text token aliasing src (zero copy) and skip the item sequence,
@@ -100,6 +101,7 @@ func (p *InlineRules) startContext(
 	}
 
 	s := p.acquireInlineState(src, context, refs, document)
+	s.speculative = speculative
 	if !runInlineState(s) {
 		return nil, &inlineCursor{state: s}, s.work
 	}
@@ -198,6 +200,7 @@ func releaseInlineState(s *InlineState) {
 	s.refs = nil
 	s.document = nil
 	s.positions = nil
+	s.speculative = false
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -362,6 +365,7 @@ type InlineState struct {
 	// blocked cursor early while forward definitions elsewhere still work.
 	sealLocal           bool
 	suppressedSoftBreak bool
+	speculative         bool
 }
 
 type inlineMemoSlot struct {
@@ -383,6 +387,10 @@ func (s *InlineState) AtImageOpener() bool { return s.imageBangAt == s.pos }
 // Context reports structural facts supplied by the block phase for this leaf.
 // It is empty for standalone fragment parsing and recursive extension parses.
 func (s *InlineState) Context() token.InlineContext { return s.context }
+
+// Speculative reports whether this leaf is being parsed for a speculative
+// provisional snapshot.
+func (s *InlineState) Speculative() bool { return s.speculative }
 
 // Memo returns mutable scratch scoped to this inline parse. Rules use a private
 // tag as the key and provide an initializer for the first access; passing a nil

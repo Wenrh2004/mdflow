@@ -39,6 +39,14 @@ func (d *blockDriver) Total() int                              { return d.state(
 func (d *blockDriver) Clone() drive.Block                      { return (*blockDriver)(d.state().clone()) }
 func (d *blockDriver) Reset()                                  { d.state().reset(d.rules) }
 
+func (d *blockDriver) SetSpeculativeInline(enabled bool) { d.speculativeInline = enabled }
+
+func (d *blockDriver) PrepareProvisional() {
+	for _, prepare := range d.rules.provisionalPrepares {
+		prepare(d.state())
+	}
+}
+
 func (d *blockDriver) AppendInline(dst []token.Inline, leaf token.Leaf) ([]token.Inline, drive.Cursor) {
 	tokens, cursor := d.state().appendInline(dst, leaf)
 	if cursor == nil {
