@@ -6,7 +6,7 @@
 # Every directory holding a go.mod, relative to the repo root.
 MODULES := $(shell find . -name go.mod -not -path '*/.*' -exec dirname {} \;)
 
-.PHONY: all test race coverage benchstat lint fuzz work-sync tidy fmt vet build clean check-modules release
+.PHONY: all test race coverage benchstat cmark-gfm-compare lint fuzz work-sync tidy fmt vet build clean check-modules release
 
 all: build vet test
 
@@ -35,6 +35,10 @@ coverage:
 # benchstat compares the bench module with a baseline revision.
 benchstat:
 	scripts/benchstat.sh
+
+# cmark-gfm-compare checks normalised HTML against the pinned CLI.
+cmark-gfm-compare:
+	scripts/cmark-gfm-compare.sh
 
 # lint runs golangci-lint across every module.
 lint:

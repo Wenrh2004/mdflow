@@ -655,6 +655,14 @@ The baseline is the PR's base-branch commit or the branch's previous tip on a
 push. Run `make benchstat BASE=<revision>` to generate the report locally in
 `benchstat-report/`. Benchmark results do not act as a flake gate.
 
+The isolated `cmark-gfm` CI job compares normalised HTML for the official
+CommonMark 0.31.2 and GFM 0.29 suites against the pinned `cmark-gfm` CLI.
+The build-tagged bench tests invoke the CLI as a subprocess and are excluded
+from ordinary `go test` runs. The comparison adds no published-module or cgo
+dependency. Known GFM 0.29 emphasis differences are documented in
+`bench/testdata/`. Run `make cmark-gfm-compare` locally with CMake and a C
+compiler to generate `cmark-gfm-report/`.
+
 ClusterFuzzLite configuration lives in [`.clusterfuzzlite/`](.clusterfuzzlite/)
 and the `cflite_*` GitHub Actions workflows. The nightly batch run includes the
 Goldmark differential targets. A path-filtered ClusterFuzzLite PR run exercises
