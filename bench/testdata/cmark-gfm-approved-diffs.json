@@ -1,49 +1,9 @@
 [
   {
-    "example": 140,
-    "section": "HTML blocks",
-    "markdown": "<script type=\"text/javascript\">\n// JavaScript example\n\ndocument.getElementById(\"demo\").innerHTML = \"Hello JavaScript!\";\n</script>\nokay\n",
-    "reason": "The CLI applies tagfilter to the opening and closing script tags across the full suite. The official untagged example and mdflow’s trusted HTML profile preserve them.",
-    "mdflow_html": "<script type=\"text/javascript\">// JavaScript exampledocument.getElementById(\"demo\").innerHTML = \"Hello JavaScript!\";</script><p>okay</p>",
-    "cmark_gfm_html": "&lt;script type=\"text/javascript\">// JavaScript exampledocument.getElementById(\"demo\").innerHTML = \"Hello JavaScript!\";&lt;/script><p>okay</p>"
-  },
-  {
-    "example": 141,
-    "section": "HTML blocks",
-    "markdown": "<style\n  type=\"text/css\">\nh1 {color:red;}\n\np {color:blue;}\n</style>\nokay\n",
-    "reason": "The CLI applies tagfilter to both style tags, including the opener split across lines. The official untagged example and mdflow’s trusted HTML profile preserve them.",
-    "mdflow_html": "<styletype=\"text/css\">h1 {color:red;}p {color:blue;}</style><p>okay</p>",
-    "cmark_gfm_html": "&lt;styletype=\"text/css\">h1 {color:red;}p {color:blue;}&lt;/style><p>okay</p>"
-  },
-  {
-    "example": 142,
-    "section": "HTML blocks",
-    "markdown": "<style\n  type=\"text/css\">\n\nfoo\n",
-    "reason": "The CLI applies tagfilter to the style opener split across lines even without a closing tag. The official untagged example and mdflow’s trusted HTML profile preserve it.",
-    "mdflow_html": "<styletype=\"text/css\">foo",
-    "cmark_gfm_html": "&lt;styletype=\"text/css\">foo"
-  },
-  {
-    "example": 145,
-    "section": "HTML blocks",
-    "markdown": "<style>p{color:red;}</style>\n*foo*\n",
-    "reason": "The CLI applies tagfilter to both style tags. The official untagged example and mdflow’s trusted HTML profile preserve them, and both parsers recognise the following emphasis.",
-    "mdflow_html": "<style>p{color:red;}</style><p><em>foo</em></p>",
-    "cmark_gfm_html": "&lt;style>p{color:red;}&lt;/style><p><em>foo</em></p>"
-  },
-  {
-    "example": 147,
-    "section": "HTML blocks",
-    "markdown": "<script>\nfoo\n</script>1. *bar*\n",
-    "reason": "The CLI applies tagfilter to both script tags. The official untagged example and mdflow’s trusted HTML profile preserve them, and both parsers keep the trailing Markdown inside the HTML block.",
-    "mdflow_html": "<script>foo</script>1. *bar*",
-    "cmark_gfm_html": "&lt;script>foo&lt;/script>1. *bar*"
-  },
-  {
     "example": 398,
     "section": "Emphasis and strong emphasis",
     "markdown": "__foo, __bar__, baz__\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong>foo, <strong>bar</strong>, baz</strong></p>",
     "cmark_gfm_html": "<p><strong>foo, bar, baz</strong></p>"
   },
@@ -51,7 +11,7 @@
     "example": 426,
     "section": "Emphasis and strong emphasis",
     "markdown": "foo******bar*********baz\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p>foo<strong><strong><strong>bar</strong></strong></strong>***baz</p>",
     "cmark_gfm_html": "<p>foo<strong>bar</strong>***baz</p>"
   },
@@ -59,7 +19,7 @@
     "example": 434,
     "section": "Emphasis and strong emphasis",
     "markdown": "__foo __bar__ baz__\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong>foo <strong>bar</strong> baz</strong></p>",
     "cmark_gfm_html": "<p><strong>foo bar baz</strong></p>"
   },
@@ -67,7 +27,7 @@
     "example": 435,
     "section": "Emphasis and strong emphasis",
     "markdown": "____foo__ bar__\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong>foo</strong> bar</strong></p>",
     "cmark_gfm_html": "<p><strong>foo bar</strong></p>"
   },
@@ -75,7 +35,7 @@
     "example": 436,
     "section": "Emphasis and strong emphasis",
     "markdown": "**foo **bar****\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong>foo <strong>bar</strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo bar</strong></p>"
   },
@@ -83,7 +43,7 @@
     "example": 473,
     "section": "Emphasis and strong emphasis",
     "markdown": "****foo****\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong>foo</strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo</strong></p>"
   },
@@ -91,7 +51,7 @@
     "example": 474,
     "section": "Emphasis and strong emphasis",
     "markdown": "____foo____\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong>foo</strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo</strong></p>"
   },
@@ -99,7 +59,7 @@
     "example": 475,
     "section": "Emphasis and strong emphasis",
     "markdown": "******foo******\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong><strong>foo</strong></strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo</strong></p>"
   },
@@ -107,32 +67,8 @@
     "example": 477,
     "section": "Emphasis and strong emphasis",
     "markdown": "_____foo_____\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><em><strong><strong>foo</strong></strong></em></p>",
     "cmark_gfm_html": "<p><em><strong>foo</strong></em></p>"
-  },
-  {
-    "example": 610,
-    "section": "Autolinks",
-    "markdown": "<http://foo.bar/baz bim>\n",
-    "reason": "The space invalidates the CommonMark angle-bracket autolink. With the GFM autolink extension enabled globally, cmark-gfm still links the URL prefix as a bare URL. mdflow leaves the rejected angle-bracket form as text, matching the untagged example.",
-    "mdflow_html": "<p>&lt;http://foo.bar/baz bim&gt;</p>",
-    "cmark_gfm_html": "<p>&lt;<a href=\"http://foo.bar/baz\">http://foo.bar/baz</a> bim&gt;</p>"
-  },
-  {
-    "example": 614,
-    "section": "Autolinks",
-    "markdown": "<foo\\+@bar.example.com>\n",
-    "reason": "The backslash invalidates the CommonMark angle-bracket email autolink. cmark-gfm’s globally enabled GFM autolink extension scans the text after backslash unescaping and links the resulting address. mdflow leaves it as text, matching the untagged example.",
-    "mdflow_html": "<p>&lt;foo+@bar.example.com&gt;</p>",
-    "cmark_gfm_html": "<p>&lt;<a href=\"mailto:foo+@bar.example.com\">foo+@bar.example.com</a>&gt;</p>"
-  },
-  {
-    "example": 652,
-    "section": "Disallowed Raw HTML (extension)",
-    "markdown": "<strong> <title> <style> <em>\n\n<blockquote>\n  <xmp> is disallowed.  <XMP> is also disallowed.\n</blockquote>\n",
-    "reason": "The CLI applies tagfilter to inline title and style tags and to both spellings of xmp inside the HTML block. The required mdflow trusted HTML profile preserves them. The official tagfilter example uses the filtered HTML policy in the conformance test.",
-    "mdflow_html": "<p><strong><title><style><em></p><blockquote><xmp> is disallowed.  <XMP> is also disallowed.</blockquote>",
-    "cmark_gfm_html": "<p><strong> &lt;title> &lt;style><em></p><blockquote>&lt;xmp> is disallowed.  &lt;XMP> is also disallowed.</blockquote>"
   }
 ]

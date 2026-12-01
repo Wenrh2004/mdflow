@@ -5,21 +5,21 @@
     "markdown": "&nbsp &x; &#; &#x;\n&#87654321;\n&#abcdef0;\n&ThisIsNotDefined; &hi?;\n",
     "reason": "CommonMark 0.31.2 permits at most seven decimal digits in a numeric character reference. cmark-gfm accepts eight and turns this out-of-range value into U+FFFD. mdflow preserves the reference as literal text.",
     "mdflow_html": "<p>&amp;nbsp &amp;x; &amp;#; &amp;#x;&amp;#87654321;&amp;#abcdef0;&amp;ThisIsNotDefined; &amp;hi?;</p>",
-    "cmark_gfm_html": "<p>&amp;nbsp &amp;x; &amp;#; &amp;#x;�&amp;#abcdef0;&amp;ThisIsNotDefined; &amp;hi?;</p>"
+    "cmark_gfm_html": "<p>&amp;nbsp &amp;x; &amp;#; &amp;#x;\ufffd&amp;#abcdef0;&amp;ThisIsNotDefined; &amp;hi?;</p>"
   },
   {
     "example": 354,
     "section": "Emphasis and strong emphasis",
-    "markdown": "*$*alpha.\n\n*£*bravo.\n\n*€*charlie.\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
-    "mdflow_html": "<p>*$*alpha.</p><p>*£*bravo.</p><p>*€*charlie.</p>",
-    "cmark_gfm_html": "<p>*$*alpha.</p><p><em>£</em>bravo.</p><p><em>€</em>charlie.</p>"
+    "markdown": "*$*alpha.\n\n*\u00a3*bravo.\n\n*\u20ac*charlie.\n",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "mdflow_html": "<p>*$*alpha.</p><p>*\u00a3*bravo.</p><p>*\u20ac*charlie.</p>",
+    "cmark_gfm_html": "<p>*$*alpha.</p><p><em>\u00a3</em>bravo.</p><p><em>\u20ac</em>charlie.</p>"
   },
   {
     "example": 389,
     "section": "Emphasis and strong emphasis",
     "markdown": "__foo, __bar__, baz__\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong>foo, <strong>bar</strong>, baz</strong></p>",
     "cmark_gfm_html": "<p><strong>foo, bar, baz</strong></p>"
   },
@@ -27,7 +27,7 @@
     "example": 417,
     "section": "Emphasis and strong emphasis",
     "markdown": "foo******bar*********baz\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p>foo<strong><strong><strong>bar</strong></strong></strong>***baz</p>",
     "cmark_gfm_html": "<p>foo<strong>bar</strong>***baz</p>"
   },
@@ -35,7 +35,7 @@
     "example": 425,
     "section": "Emphasis and strong emphasis",
     "markdown": "__foo __bar__ baz__\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong>foo <strong>bar</strong> baz</strong></p>",
     "cmark_gfm_html": "<p><strong>foo bar baz</strong></p>"
   },
@@ -43,7 +43,7 @@
     "example": 426,
     "section": "Emphasis and strong emphasis",
     "markdown": "____foo__ bar__\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong>foo</strong> bar</strong></p>",
     "cmark_gfm_html": "<p><strong>foo bar</strong></p>"
   },
@@ -51,7 +51,7 @@
     "example": 427,
     "section": "Emphasis and strong emphasis",
     "markdown": "**foo **bar****\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong>foo <strong>bar</strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo bar</strong></p>"
   },
@@ -59,7 +59,7 @@
     "example": 464,
     "section": "Emphasis and strong emphasis",
     "markdown": "****foo****\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong>foo</strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo</strong></p>"
   },
@@ -67,7 +67,7 @@
     "example": 465,
     "section": "Emphasis and strong emphasis",
     "markdown": "____foo____\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong>foo</strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo</strong></p>"
   },
@@ -75,7 +75,7 @@
     "example": 466,
     "section": "Emphasis and strong emphasis",
     "markdown": "******foo******\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><strong><strong><strong>foo</strong></strong></strong></p>",
     "cmark_gfm_html": "<p><strong>foo</strong></p>"
   },
@@ -83,7 +83,7 @@
     "example": 468,
     "section": "Emphasis and strong emphasis",
     "markdown": "_____foo_____\n",
-    "reason": "cmark-gfm’s HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
     "mdflow_html": "<p><em><strong><strong>foo</strong></strong></em></p>",
     "cmark_gfm_html": "<p><em><strong>foo</strong></em></p>"
   }

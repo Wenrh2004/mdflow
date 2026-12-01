@@ -659,9 +659,12 @@ The isolated `cmark-gfm` CI job compares normalised HTML for the official
 CommonMark 0.31.2 and GFM 0.29 suites against the pinned `cmark-gfm` CLI.
 The build-tagged bench tests invoke the CLI as a subprocess and are excluded
 from ordinary `go test` runs. The comparison adds no published-module or cgo
-dependency. Known GFM 0.29 emphasis differences are documented in
-`bench/testdata/`. Run `make cmark-gfm-compare` locally with CMake and a C
-compiler to generate `cmark-gfm-report/`.
+dependency. The official GFM comparison follows the official runner's
+per-example extensions; the nine documented GFM 0.29 emphasis differences
+are recorded in `bench/testdata/` and do not fail the job. A small number of
+CommonMark 0.31.2 versus 0.29 differences are recorded the same way. Run
+`make cmark-gfm-compare` locally with CMake and a C compiler to generate
+`cmark-gfm-report/`.
 
 ClusterFuzzLite configuration lives in [`.clusterfuzzlite/`](.clusterfuzzlite/)
 and the `cflite_*` GitHub Actions workflows. The nightly batch run includes the

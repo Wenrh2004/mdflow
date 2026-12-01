@@ -12,6 +12,11 @@ import (
 	"time"
 
 	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/extension"
+	"github.com/Wenrh2004/mdflow/extension/rawhtml"
+	"github.com/Wenrh2004/mdflow/extension/strikethrough"
+	"github.com/Wenrh2004/mdflow/extension/table"
+	"github.com/Wenrh2004/mdflow/extension/tasklist"
 )
 
 type cmarkGFMApprovedDiff struct {
@@ -23,23 +28,65 @@ type cmarkGFMApprovedDiff struct {
 	CmarkGFMHTML string `json:"cmark_gfm_html"`
 }
 
+type cmarkGFMCase struct {
+	commonMarkExample
+	Extensions []string
+}
+
+// Official GFM conformance enables tables, strikethrough and task lists for
+// the whole suite, autolink literals only on fences tagged autolink, and
+// tagfilter only on fences tagged tagfilter. The cmark-gfm flags and the
+// mdflow parser follow that per-example policy so a globally enabled
+// extension cannot be recorded as a parse disagreement.
+var (
+	mdflowGFMCoreOracle = mdflow.New(
+		mdflow.WithExtensions(extension.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList}),
+		rawhtml.WithUnsafeHTML(),
+	)
+	mdflowGFMFilteredOracle = mdflow.New(
+		mdflow.WithExtensions(extension.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList}),
+		rawhtml.WithFilteredHTML(),
+	)
+)
+
 func TestCmarkGFMCommonMark(t *testing.T) {
-	compareCmarkGFMSuite(t, loadCommonMarkSpec(t), mdflowCommonMarkOracle, "testdata/cmark-gfm-commonmark-approved-diffs.json", nil)
+	examples := loadCommonMarkSpec(t)
+	cases := make([]cmarkGFMCase, 0, len(examples))
+	for _, ex := range examples {
+		cases = append(cases, cmarkGFMCase{commonMarkExample: ex})
+	}
+	compareCmarkGFMSuite(t, cases, func(cmarkGFMCase) (*mdflow.Parser, []string) {
+		return mdflowCommonMarkOracle, nil
+	}, "testdata/cmark-gfm-commonmark-approved-diffs.json")
 }
 
 func TestCmarkGFMOfficialGFM(t *testing.T) {
 	enabled := loadEnabledGFMSpec(t)
-	examples := make([]commonMarkExample, 0, len(enabled))
+	cases := make([]cmarkGFMCase, 0, len(enabled))
 	for _, ex := range enabled {
-		examples = append(examples, commonMarkExample{
-			Markdown: ex.Markdown, HTML: ex.HTML, Example: ex.Example, Section: ex.Section,
+		cases = append(cases, cmarkGFMCase{
+			commonMarkExample: commonMarkExample{
+				Markdown: ex.Markdown, HTML: ex.HTML, Example: ex.Example, Section: ex.Section,
+			},
+			Extensions: ex.Extensions,
 		})
 	}
-	compareCmarkGFMSuite(t, examples, mdflowGFMOracle, "testdata/cmark-gfm-approved-diffs.json",
-		[]string{"-e", "table", "-e", "strikethrough", "-e", "autolink", "-e", "tasklist", "-e", "tagfilter"})
+	compareCmarkGFMSuite(t, cases, officialGFMOracle, "testdata/cmark-gfm-approved-diffs.json")
 }
 
-func compareCmarkGFMSuite(t *testing.T, examples []commonMarkExample, parser *mdflow.Parser, path string, extensions []string) {
+func officialGFMOracle(ex cmarkGFMCase) (*mdflow.Parser, []string) {
+	args := []string{"-e", "table", "-e", "strikethrough", "-e", "tasklist"}
+	switch {
+	case hasGFMExtension(ex.Extensions, "tagfilter"):
+		return mdflowGFMFilteredOracle, append(args, "-e", "tagfilter")
+	case hasGFMExtension(ex.Extensions, "autolink"):
+		return mdflowGFMOracle, append(args, "-e", "autolink")
+	default:
+		return mdflowGFMCoreOracle, args
+	}
+}
+
+func compareCmarkGFMSuite(t *testing.T, examples []cmarkGFMCase, oracle func(cmarkGFMCase) (*mdflow.Parser, []string), path string) {
 	t.Helper()
 	binary := os.Getenv("CMARK_GFM")
 	if binary == "" {
@@ -67,11 +114,11 @@ func compareCmarkGFMSuite(t *testing.T, examples []commonMarkExample, parser *md
 		approved[entry.Example] = entry
 	}
 
-	args := append([]string{"--unsafe", "--to", "html"}, extensions...)
 	documented, undocumented := 0, 0
 	for _, ex := range examples {
+		parser, extensions := oracle(ex)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd := exec.CommandContext(ctx, binary, append([]string{"--unsafe", "--to", "html"}, extensions...)...)
 		cmd.Stdin = strings.NewReader(ex.Markdown)
 		out, err := cmd.Output()
 		cancel()
