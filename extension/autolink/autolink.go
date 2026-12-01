@@ -73,15 +73,21 @@ func matchLiteral(s *parser.InlineState, src string, i int) (text, dest string, 
 	if i >= len(src) {
 		return "", "", 0
 	}
-	if isAutolinkBoundary(src, i) {
-		if n := wwwLen(src, i); n > 0 {
-			text = src[i : i+n]
-			return text, "http://" + text, n
-		}
-		if n := urlLen(src, i); n > 0 {
-			text = src[i : i+n]
-			return text, text, n
-		}
+	if !isAutolinkBoundary(src, i) {
+		s.AddWork(1)
+		return "", "", 0
+	}
+	if n := wwwLen(src, i); n > 0 {
+		text = src[i : i+n]
+		return text, "http://" + text, n
+	}
+	if n := urlLen(src, i); n > 0 {
+		text = src[i : i+n]
+		return text, text, n
+	}
+	if s.IsInLinkLabel() {
+		s.AddWork(1)
+		return "", "", 0
 	}
 	if n := emailLen(s, src, i); n > 0 {
 		text = src[i : i+n]
@@ -90,7 +96,7 @@ func matchLiteral(s *parser.InlineState, src string, i int) (text, dest string, 
 	return "", "", 0
 }
 
-// isAutolinkBoundary reports whether an extended www or URL autolink may start
+// isAutolinkBoundary reports whether an extended autolink may start
 // at i: beginning of the leaf, after whitespace, or after `*`, `_`, `~`, or `(`.
 func isAutolinkBoundary(src string, i int) bool {
 	if i == 0 {

@@ -59,6 +59,11 @@ func TestCommonMarkIndentedCodeBlocks(t *testing.T) {
 			want: "<pre><code>foo\n</code></pre>\n",
 		},
 		{
+			name: "alert marker text in a blockquote",
+			src:  ">     [!NOTE]\n> body\n",
+			want: "<blockquote>\n<pre><code>[!NOTE]\n</code></pre>\n<p>body</p>\n</blockquote>\n",
+		},
+		{
 			name: "official example 118 preserves trailing spaces",
 			src:  "    foo  \n",
 			want: "<pre><code>foo  \n</code></pre>\n",

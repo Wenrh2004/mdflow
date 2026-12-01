@@ -77,12 +77,25 @@ func (alertRule) InterruptsParagraph(line parser.Line) bool {
 // https://comrak.ee/extensions/alerts.html#differences-from-github
 func matchMarker(line parser.Line) (token.Tag, string) {
 	rest, ok := parser.StripBlockquoteMarker(line)
-	if ok {
-		marker := strings.Trim(rest.Text, " \t")
-		for _, kind := range alertTypes {
-			if strings.EqualFold(marker, kind.marker) {
-				return kind.tag, marker
-			}
+	if !ok {
+		return token.NoTag, ""
+	}
+	text := strings.TrimLeft(rest.Text, " \t")
+	column := rest.Column
+	for _, ch := range rest.Text[:len(rest.Text)-len(text)] {
+		if ch == '\t' {
+			column += 4 - column%4
+		} else {
+			column++
+		}
+		if column-rest.Column >= 4 {
+			return token.NoTag, ""
+		}
+	}
+	marker := strings.TrimRight(text, " \t")
+	for _, kind := range alertTypes {
+		if strings.EqualFold(marker, kind.marker) {
+			return kind.tag, marker
 		}
 	}
 	return token.NoTag, ""

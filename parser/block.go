@@ -32,6 +32,7 @@ type container struct {
 	loose      bool // List: a confirmed blank-separated item/block
 	separated  bool // List: previous item ended after a pending blank
 	hasChild   bool // ListItem or quote-style custom container: a direct block has begun
+	quoteBlank bool // quote-style custom container: a blank ended the marker paragraph
 	pending    bool // ListItem: a blank may separate the next direct block/item
 	descendant bool // ListItem: trailing blank escaped a nested list
 	start      int
@@ -174,13 +175,16 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 	rest, matched, blankFrom := s.matchPrefix(line)
 	if rest.blank() {
 		s.noteBlankLine(blankFrom)
+		if top := s.top(); matched == len(s.stack) && top != nil && top.quoted && !top.hasChild {
+			top.quoteBlank = true
+		}
 	}
 	if matched < len(s.stack) {
 		if s.continuesParagraphLazily(rest, matched) {
 			s.appendParagraphLine(rest.Text())
 			return s.events
 		}
-		if c := &s.stack[matched]; c.quoted && !c.hasChild &&
+		if c := &s.stack[matched]; c.quoted && !c.hasChild && !c.quoteBlank &&
 			!rest.blank() && !s.lineInterruptsParagraph(rest) {
 			s.continueLine(rest)
 			return s.events

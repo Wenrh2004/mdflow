@@ -148,6 +148,29 @@ func TestAllRendersEveryFlavour(t *testing.T) {
 	}
 }
 
+func TestAlertContainerBoundaries(t *testing.T) {
+	const alertBody = "<div class=\"markdown-alert markdown-alert-note\">\n" +
+		"<p class=\"markdown-alert-title\">Note</p>\n<p>body</p>\n</div>\n"
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"indented marker", ">     [!NOTE]\n> body\n", "<blockquote>\n<pre><code>[!NOTE]\n</code></pre>\n<p>body</p>\n</blockquote>\n"},
+		{"blank before outside", "> [!NOTE]\n>\noutside\n", "<blockquote>\n<p>[!NOTE]</p>\n</blockquote>\n<p>outside</p>\n"},
+		{"valid alert", "> [!NOTE]\n> body\n", alertBody},
+		{"outside after alert", "> [!NOTE]\n> body\n>\noutside\n", alertBody + "<p>outside</p>\n"},
+	}
+	p := all.New()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.src); got != tc.want {
+				t.Errorf("HTML(%q) = %q, want %q", tc.src, got, tc.want)
+			}
+		})
+	}
+}
+
 // The builder path must agree with all.New call for call over the full syntax.
 func TestBuilderMatchesAllNew(t *testing.T) {
 	src := "# t\n\n~~x~~ and $y$ and #tag\n\n| a |\n| - |\n| 1 |\n"
