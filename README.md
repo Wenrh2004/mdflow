@@ -650,6 +650,11 @@ Package-local `-cover` understates coverage for packages such as `renderer/html`
 whose code also runs in tests elsewhere in the core module. Run `make coverage`
 to generate the report locally in `coverage-report/`.
 
+CI publishes a directional benchstat comparison as a job summary and artifact.
+The baseline is the PR's base-branch commit or the branch's previous tip on a
+push. Run `make benchstat BASE=<revision>` to generate the report locally in
+`benchstat-report/`. Benchmark results do not act as a flake gate.
+
 ClusterFuzzLite configuration lives in [`.clusterfuzzlite/`](.clusterfuzzlite/)
 and the `cflite_*` GitHub Actions workflows. The nightly batch run includes the
 Goldmark differential targets. A path-filtered ClusterFuzzLite PR run exercises
