@@ -247,3 +247,19 @@ func TestGFMBundleIsSubset(t *testing.T) {
 		t.Errorf("expected ordinary blockquote in GFM: got %q want %q", got, want)
 	}
 }
+
+// stream is a copy of the helper in fuzz_test.go (package all). The
+// ClusterFuzzLite native builder requires that fuzzer to stay in-package, so
+// these external tests cannot call it.
+func stream(p *mdflow.Parser, src string, chunk int, opts ...mdflow.StreamOption) string {
+	var b strings.Builder
+	s := p.Stream(opts...)
+	for len(src) > 0 {
+		n := min(chunk, len(src))
+		b.WriteString(s.Feed(src[:n]))
+		_ = s.Provisional()
+		src = src[n:]
+	}
+	b.WriteString(s.Finish())
+	return b.String()
+}
