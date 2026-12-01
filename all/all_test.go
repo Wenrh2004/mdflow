@@ -167,6 +167,47 @@ func TestFootnoteProfile(t *testing.T) {
 	}
 }
 
+func TestFootnoteProfileRegressions(t *testing.T) {
+	p := all.New()
+	for _, tc := range []struct{ name, src, want string }{
+		{"suffix collision", "A[^x] B[^x] C[^x-2]\n\n[^x]: first\n[^x-2]: second\n", `<p>A<sup><a href="#user-content-fn-x" id="user-content-fnref-x" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> B<sup><a href="#user-content-fn-x" id="user-content-fnref-x-2" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> C<sup><a href="#user-content-fn-x-2-2" id="user-content-fnref-x-2-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<section data-footnotes="" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>
+<ol>
+<li id="user-content-fn-x">
+<p>first <a href="#user-content-fnref-x" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a> <a href="#user-content-fnref-x-2" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-x-2-2">
+<p>second <a href="#user-content-fnref-x-2-2" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+</ol>
+</section>
+`},
+		{"percent collision", "[^é] [^%C3%A9]\n\n[^é]: first\n[^%C3%A9]: second\n", `<p><sup><a href="#user-content-fn-%C3%A9" id="user-content-fnref-%C3%A9" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> <sup><a href="#user-content-fn-%C3%A9-2" id="user-content-fnref-%C3%A9-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<section data-footnotes="" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>
+<ol>
+<li id="user-content-fn-%C3%A9">
+<p>first <a href="#user-content-fnref-%C3%A9" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+<li id="user-content-fn-%C3%A9-2">
+<p>second <a href="#user-content-fnref-%C3%A9-2" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+</ol>
+</section>
+`},
+		{"link label", "[read [^n]](/page)\n\n[^n]: note\n", "<p><a href=\"/page\">read [^n]</a></p>\n"},
+		{"image alt", "![alt [^n]](/img.png)\n\n[^n]: note\n", "<p><img src=\"/img.png\" alt=\"alt [^n]\" /></p>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.src); got != tc.want {
+				t.Errorf("all.New().HTML() = %q\nwant %q", got, tc.want)
+			}
+			if got := stream(p, tc.src, 1); got != tc.want {
+				t.Errorf("all.New() stream = %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // GFM enables its own capabilities. GitHub alerts, footnotes and Memos syntax are
 // available through all.New.
 func TestGFMBundleIsSubset(t *testing.T) {

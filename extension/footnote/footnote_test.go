@@ -61,6 +61,18 @@ func TestFootnoteHTML(t *testing.T) {
 			section + item("Stra%C3%9Fe", "<p>first "+backref("Stra%C3%9Fe", "", "↩")+" "+backref("Stra%C3%9Fe", "-2", "↩<sup>2</sup>")+"</p>\n") + endSection},
 		{"id escaping", "[^a\"&é]\n\n[^a\"&é]: note\n", "<p>" + ref("a%22&amp;%C3%A9", "", "1") + "</p>\n" +
 			section + item("a%22&amp;%C3%A9", "<p>note "+backref("a%22&amp;%C3%A9", "", "↩")+"</p>\n") + endSection},
+		// Goldmark v1.8.6 gives each note and call its own target. Keep the
+		// GitHub-style markup and mdflow's label-based IDs and backlinks.
+		{"suffix collision", "A[^x] B[^x] C[^x-2]\n\n[^x]: first\n[^x-2]: second\n", "<p>A" + ref("x", "", "1") + " B" + ref("x", "-2", "1") + " C" + ref("x-2-2", "", "2") + "</p>\n" +
+			section + item("x", "<p>first "+backref("x", "", "↩")+" "+backref("x", "-2", "↩<sup>2</sup>")+"</p>\n") + item("x-2-2", "<p>second "+backref("x-2-2", "", "↩")+"</p>\n") + endSection},
+		{"repeat collides with earlier labels", "[^x-2] [^x-2-2] [^x] [^x]\n\n[^x-2]: first\n[^x-2-2]: second\n[^x]: third\n",
+			"<p>" + ref("x-2", "", "1") + " " + ref("x-2-2", "", "2") + " " + ref("x", "", "3") + " " + ref("x", "-2-3", "3") + "</p>\n" +
+				section + item("x-2", "<p>first "+backref("x-2", "", "↩")+"</p>\n") + item("x-2-2", "<p>second "+backref("x-2-2", "", "↩")+"</p>\n") +
+				item("x", "<p>third "+backref("x", "", "↩")+" "+backref("x", "-2-3", "↩<sup>2</sup>")+"</p>\n") + endSection},
+		{"percent collision", "[^é] [^%C3%A9]\n\n[^é]: first\n[^%C3%A9]: second\n", "<p>" + ref("%C3%A9", "", "1") + " " + ref("%C3%A9-2", "", "2") + "</p>\n" +
+			section + item("%C3%A9", "<p>first "+backref("%C3%A9", "", "↩")+"</p>\n") + item("%C3%A9-2", "<p>second "+backref("%C3%A9-2", "", "↩")+"</p>\n") + endSection},
+		{"link label", "[read [^n]](/page)\n\n[^n]: note\n", "<p><a href=\"/page\">read [^n]</a></p>\n"},
+		{"image alt", "![alt [^n]](/img.png)\n\n[^n]: note\n", "<p><img src=\"/img.png\" alt=\"alt [^n]\" /></p>\n"},
 		{"sealed nested fragment", "text[^1]\n\n[^1]: [doc] and [local]\n\n    [local]: /local\n\n[doc]: /doc\n", "<p>text" + first + "</p>\n" +
 			section + item("1", `<p><a href="/doc">doc</a> and [local] `+back+"</p>\n") + endSection},
 		{"frozen nested usage", "text[^1]\n\n[^1]: used [^1], unused [^2], missing [^3]\n\n[^2]: other\n", "<p>text" + first + "</p>\n" +
