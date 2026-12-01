@@ -1,0 +1,349 @@
+package parser
+
+import (
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Wenrh2004/mdflow/internal/drive"
+	"github.com/Wenrh2004/mdflow/token"
+)
+
+// sourceLine maps normalised bytes back to the original line. Clean lines use
+// arithmetic. A materialised part of a tab maps to the whole original tab.
+type sourceLine struct {
+	start, stop, end int
+	bytes            []drive.Range
+}
+
+func (l sourceLine) at(i int) drive.Range {
+	if l.bytes != nil {
+		return l.bytes[i]
+	}
+	return drive.Range{Start: l.start + i, End: l.start + i + 1}
+}
+
+func (l sourceLine) offset(i int) int {
+	if l.bytes != nil && i >= len(l.bytes) {
+		return l.stop
+	}
+	return l.at(i).Start
+}
+
+// sourceContent maps each retained byte of a line, plus its original ending.
+// The construct start can precede those bytes (e.g. indented code).
+type sourceContent struct {
+	start, anchor int
+	bytes         []drive.Range
+	ending        drive.Range
+}
+
+func (c sourceContent) slice(start, end int) sourceContent {
+	if start < len(c.bytes) {
+		c.anchor = c.bytes[start].Start
+	} else {
+		c.anchor = c.ending.Start
+	}
+	c.bytes = c.bytes[start:end]
+	return c
+}
+
+type blockSource struct {
+	line                           sourceLine
+	rest                           blockLine
+	stack                          []*drive.BlockSource
+	leafStart, leafEnd, bodyAnchor int
+	promotionEnd                   int
+	synthetic                      bool
+	lines                          []sourceContent
+	bySeq                          map[int]*positionedBlockEvent
+	leafSeq                        []int
+	inlineHead                     int
+	next                           *positionedBlockEvent
+	finalising                     *positionedBlockEvent
+}
+
+type positionedBlockEvent struct {
+	source  *drive.BlockSource
+	content sourceContent
+}
+
+func (p *blockSource) beginLine(raw, normalised string) {
+	p.line.stop = p.line.start + len(raw)
+	p.line.bytes = nil
+	if raw == normalised {
+		return
+	}
+	p.line.bytes = make([]drive.Range, 0, len(normalised))
+	for i := 0; i < len(raw); {
+		r, n := utf8.DecodeRuneInString(raw[i:])
+		width := n
+		if r == 0 || r == utf8.RuneError && n == 1 {
+			width = 3
+		}
+		for j := 0; j < width; j++ {
+			span := drive.Range{Start: p.line.start + i, End: p.line.start + i + n}
+			if width == n {
+				span = drive.Range{Start: p.line.start + i + j, End: p.line.start + i + j + 1}
+			}
+			p.line.bytes = append(p.line.bytes, span)
+		}
+		i += n
+	}
+}
+
+func (p *blockSource) marker(line blockLine) int {
+	return p.line.offset(line.consumeIndent(line.leadingIndent()).off)
+}
+
+func (p *blockSource) content(line blockLine, offset, size int) sourceContent {
+	c := sourceContent{start: p.marker(line), ending: drive.Range{Start: p.line.stop, End: p.line.end}}
+	c.anchor = p.line.offset(line.off + max(0, offset-int(line.pad)))
+	c.bytes = make([]drive.Range, size)
+	for i := range c.bytes {
+		j := offset + i - int(line.pad)
+		c.bytes[i] = p.line.at(line.off + max(-1, j))
+	}
+	if size != 0 {
+		c.anchor = c.bytes[0].Start
+	}
+	return c
+}
+
+func (p *blockSource) currentContent(text string, skip int) sourceContent {
+	visible := p.rest.Text()
+	if skip <= len(visible) {
+		if i := strings.Index(visible[skip:], text); i >= 0 {
+			return p.content(p.rest, skip+i, len(text))
+		}
+	}
+	// A rule can synthesise content. Its bytes share the triggering line.
+	c := p.content(p.rest, 0, 0)
+	c.bytes = make([]drive.Range, len(text))
+	for i := range c.bytes {
+		c.bytes[i] = drive.Range{Start: c.anchor, End: p.line.stop}
+	}
+	return c
+}
+
+func (p *blockSource) extendContainer(end int) {
+	if n := len(p.stack); n > 0 {
+		p.stack[n-1].End = max(p.stack[n-1].End, end)
+	}
+}
+
+func (p *blockSource) push(fallback string) {
+	pos := &drive.BlockSource{Range: drive.Range{Start: p.marker(p.rest), End: p.line.stop}}
+	p.next = &positionedBlockEvent{source: pos}
+	if fallback != "" {
+		p.next.content = p.currentContent(fallback, 0)
+	}
+	p.stack = append(p.stack, pos)
+}
+
+func (p *blockSource) pop() {
+	i := len(p.stack) - 1
+	pos := p.stack[i]
+	p.stack = p.stack[:i]
+	p.extendContainer(pos.End)
+	p.next = &positionedBlockEvent{source: pos}
+}
+
+func (p *blockSource) beginLeaf() {
+	p.leafStart = p.marker(p.rest)
+	p.leafEnd = p.line.stop
+	p.bodyAnchor = p.line.end
+	p.promotionEnd = 0
+	clear(p.lines)
+	p.lines = p.lines[:0]
+}
+
+func (p *blockSource) startIndented(line blockLine) {
+	p.leafStart = p.line.offset(line.off)
+	if line.pad > 0 {
+		p.leafStart = p.line.offset(line.off - 1)
+	}
+}
+
+func (p *blockSource) appendLine(c sourceContent) {
+	p.lines = append(p.lines, c)
+	p.leafEnd = p.line.stop
+}
+
+func joinSourceContent(lines []sourceContent, literal bool, anchor int) sourceContent {
+	out := sourceContent{anchor: anchor}
+	if len(lines) == 0 {
+		return out
+	}
+	out.anchor = lines[0].anchor
+	out.start = lines[0].start
+	for i, line := range lines {
+		out.bytes = append(out.bytes, line.bytes...)
+		if i+1 < len(lines) || literal {
+			out.bytes = append(out.bytes, line.ending)
+		}
+		out.ending = line.ending
+	}
+	return out
+}
+
+func (p *blockSource) closedLeaf(leaf token.Leaf, removed, pending int) *positionedBlockEvent {
+	lines := p.lines[:len(p.lines)-pending]
+	end := p.leafEnd
+	if pending > 0 && len(lines) > 0 {
+		end = lines[len(lines)-1].ending.Start
+	}
+	content := joinSourceContent(lines, leaf.Literal, min(p.bodyAnchor, end))
+	start := p.leafStart
+	if removed > 0 && len(leaf.Content) > 0 {
+		content = content.slice(removed, len(content.bytes))
+		start = content.anchor
+	}
+	if leaf.Literal && len(content.bytes) != 0 {
+		end = max(end, content.bytes[len(content.bytes)-1].End)
+	}
+	p.extendContainer(end)
+	return newPositionedBlockEvent(start, end, content)
+}
+
+func newPositionedBlockEvent(start, end int, content sourceContent) *positionedBlockEvent {
+	return &positionedBlockEvent{source: &drive.BlockSource{Range: drive.Range{Start: start, End: end}}, content: content}
+}
+
+func (p *blockSource) terminal(leaf token.Leaf) {
+	skip := 0
+	if leaf.Node == token.Heading {
+		line := p.rest.Text()
+		skip = len(line) - len(strings.TrimLeft(line, " \t"))
+		skip += runLength(line, skip, '#')
+	}
+	if p.synthetic {
+		p.next = nil
+		return
+	}
+	p.next = newPositionedBlockEvent(p.marker(p.rest), p.line.stop, p.currentContent(leaf.Content, skip))
+	p.extendContainer(p.line.stop)
+}
+
+// TracksSource reports whether this parse was started with source positions.
+// Finalisers can use it to provide positions for decomposed accumulator output.
+func (s *BlockState) TracksSource() bool { return s.positions != nil }
+
+// SetAccumulatorRange assigns the next emitted block event the full range of
+// buffered lines [first, end). Line indices are those passed to the finaliser.
+// A promoted accumulator also includes its delimiter after its first line.
+func (s *BlockState) SetAccumulatorRange(first, end int) {
+	if p := s.positions; p != nil {
+		lines := p.lines[first:end]
+		spanEnd := lines[len(lines)-1].ending.Start
+		if first == 0 {
+			spanEnd = max(spanEnd, p.promotionEnd)
+		}
+		p.next = newPositionedBlockEvent(lines[0].start, spanEnd, sourceContent{})
+	}
+}
+
+// SetAccumulatorSlice assigns the next emitted leaf a byte slice of one
+// buffered line. Passing omitted byte offsets relative to that slice maps
+// content made by dropping syntax bytes (for example an escaped table pipe).
+// Omitted bytes belong to the next retained byte in the slice.
+func (s *BlockState) SetAccumulatorSlice(line, start, end int, omitted []int) {
+	if p := s.positions; p != nil {
+		content := p.lines[line].slice(start, end)
+		span := content.source(drive.Range{End: len(content.bytes)})
+		if len(omitted) != 0 {
+			content.bytes = withoutSourceBytes(content.bytes, omitted)
+		}
+		p.next = newPositionedBlockEvent(span.Start, span.End, content)
+	}
+}
+
+// SetAccumulatorParagraph assigns the next emitted paragraph the range of the
+// remaining buffered lines, with each line's leading spaces and tabs removed.
+func (s *BlockState) SetAccumulatorParagraph(first int, trimmed []string) {
+	if p := s.positions; p != nil {
+		lines := make([]sourceContent, len(trimmed))
+		for i, text := range trimmed {
+			line := p.lines[first+i]
+			end := len(line.bytes)
+			lines[i] = line.slice(end-len(text), end)
+		}
+		content := joinSourceContent(lines, false, p.leafEnd)
+		p.next = newPositionedBlockEvent(content.anchor, p.leafEnd, content)
+	}
+}
+
+func withoutSourceBytes(spans []drive.Range, omitted []int) []drive.Range {
+	out := make([]drive.Range, 0, len(spans)-len(omitted))
+	start := -1
+	for i, r := range spans {
+		if len(omitted) > 0 && i == omitted[0] {
+			if start < 0 {
+				start = r.Start
+			}
+			omitted = omitted[1:]
+			continue
+		}
+		if start >= 0 {
+			r.Start = start
+			start = -1
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (p *blockSource) beginFinalise() {
+	p.finalising = p.closedLeaf(token.Leaf{}, 0, 0)
+}
+
+func (p *blockSource) endFinalise() { p.finalising = nil }
+
+func (p *blockSource) setext(content string, removed int) {
+	p.leafEnd = p.line.stop
+	p.next = p.closedLeaf(token.Leaf{Content: content}, removed, 0)
+}
+
+func (p *blockSource) record(seq int, event token.BlockEvent) {
+	if event.Type == token.LeafBlock {
+		p.leafSeq = append(p.leafSeq, seq)
+	}
+	info := p.next
+	p.next = nil
+	if info == nil && p.finalising != nil {
+		info = p.finalising
+		if event.Type == token.LeafBlock {
+			content := info.content
+			if event.Leaf.Literal && len(event.Leaf.Content) == len(content.bytes)+1 {
+				content.bytes = append(content.bytes, content.ending)
+			}
+			start, end := info.source.Start, info.source.End
+			if len(content.bytes) > 0 {
+				start = min(start, content.bytes[0].Start)
+				end = max(end, content.bytes[len(content.bytes)-1].End)
+			}
+			p.extendContainer(end)
+			info = newPositionedBlockEvent(start, end, content)
+		}
+	}
+	if info == nil {
+		info = newPositionedBlockEvent(p.line.end, p.line.end, sourceContent{anchor: p.line.end})
+	}
+	p.bySeq[seq] = info
+}
+
+func (c sourceContent) source(r drive.Range) drive.Range {
+	// Synthetic rule output can have no corresponding content bytes.
+	if r.End > len(c.bytes) {
+		return drive.Range{Start: c.anchor, End: c.anchor}
+	}
+	if r.Start == r.End {
+		at := c.anchor
+		if r.Start < len(c.bytes) {
+			at = c.bytes[r.Start].Start
+		} else if len(c.bytes) != 0 {
+			at = c.bytes[len(c.bytes)-1].End
+		}
+		return drive.Range{Start: at, End: at}
+	}
+	return drive.Range{Start: c.bytes[r.Start].Start, End: c.bytes[r.End-1].End}
+}

@@ -128,25 +128,15 @@ func finaliseTable(s *parser.BlockState, lines []string, scratch tableScratch) {
 		return
 	}
 	aligns := scratch.aligns
+	body, rest := partitionRows(lines[1:], len(aligns))
+	if s.TracksSource() {
+		finalisePositionedTable(s, lines[0], body, rest, aligns)
+		return
+	}
 	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableTag})
 	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableHeadTag})
 	emitRow(s, lines[0], aligns, true)
 	s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableHeadTag})
-	body := lines[1:]
-	var rest []string
-	budget := maxAutocompletedCells
-	for i, row := range body {
-		// A short row is padded to the header's width, so a wide header over
-		// many one-cell rows turns n bytes of input into n² cells of output.
-		// Bound the padding per table, as cmark-gfm does: the row that would
-		// exceed it ends the table and the remaining lines stay paragraph text.
-		if missing := len(aligns) - countCells(row); missing > 0 {
-			if budget -= missing; budget < 0 {
-				body, rest = body[:i], body[i:]
-				break
-			}
-		}
-	}
 	if len(body) > 0 {
 		s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableBodyTag})
 		for _, row := range body {
@@ -155,14 +145,38 @@ func finaliseTable(s *parser.BlockState, lines []string, scratch tableScratch) {
 		s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableBodyTag})
 	}
 	s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableTag})
-	if len(rest) > 0 {
-		for i, line := range rest {
-			rest[i] = strings.TrimLeft(line, " \t")
+	emitRemainder(s, rest, 0)
+}
+
+func partitionRows(rows []string, width int) (body, rest []string) {
+	budget := maxAutocompletedCells
+	for i, row := range rows {
+		// A short row is padded to the header's width, so a wide header over
+		// many one-cell rows turns n bytes of input into n² cells of output.
+		// Bound the padding per table, as cmark-gfm does: the row that would
+		// exceed it ends the table and the remaining lines stay paragraph text.
+		if missing := width - countCells(row); missing > 0 {
+			if budget -= missing; budget < 0 {
+				return rows[:i], rows[i:]
+			}
 		}
-		s.Emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
-			Node: token.Paragraph, Content: strings.Join(rest, "\n"),
-		}})
 	}
+	return rows, nil
+}
+
+func emitRemainder(s *parser.BlockState, rest []string, first int) {
+	if len(rest) == 0 {
+		return
+	}
+	for i, line := range rest {
+		rest[i] = strings.TrimLeft(line, " \t")
+	}
+	if first > 0 {
+		s.SetAccumulatorParagraph(first, rest)
+	}
+	s.Emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
+		Node: token.Paragraph, Content: strings.Join(rest, "\n"),
+	}})
 }
 
 // maxAutocompletedCells bounds the empty cells one table may synthesise for

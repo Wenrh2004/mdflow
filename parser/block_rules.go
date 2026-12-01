@@ -126,7 +126,8 @@ func (setextHeadingRule) openBlockLine(s *BlockState, line blockLine) bool {
 	if !ok {
 		return false
 	}
-	content := s.stripReferenceDefinitions(joinLines(lines))
+	joined := joinLines(lines)
+	content := s.stripReferenceDefinitions(joined)
 	s.leaf = nil // consume the paragraph without emitting it
 	s.releaseLeafSlot(lines)
 	if content == "" {
@@ -134,6 +135,9 @@ func (setextHeadingRule) openBlockLine(s *BlockState, line blockLine) bool {
 		// registered, but there is no paragraph for this line to underline; let
 		// the remaining leaf rules classify the line once as fresh input.
 		return false
+	}
+	if p := s.positions; p != nil {
+		p.setext(content, len(joined)-len(content))
 	}
 	s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{Node: token.Heading, Level: level, Content: content}})
 	return true

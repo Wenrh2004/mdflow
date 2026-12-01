@@ -101,7 +101,7 @@ func continueMathBlock(s *parser.BlockState, in parser.Line) bool {
 		return false
 	}
 	if isMathBlockFence(line) {
-		s.CloseLeaf()
+		s.CloseLeafIncludingLine()
 		return true
 	}
 	s.AppendLine(line)

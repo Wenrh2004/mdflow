@@ -12,6 +12,9 @@ import (
 func (s *BlockState) EmitLeaf(leaf token.Leaf) {
 	s.closeLeaf()
 	s.noteDirectChild()
+	if p := s.positions; p != nil {
+		p.terminal(leaf)
+	}
 	s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: leaf})
 }
 
@@ -153,6 +156,9 @@ func (s *BlockState) beginLeafTag(node token.Node, tag token.Tag) *openLeaf {
 	clear(lines)
 	s.leafStore = openLeaf{node: node, tag: tag, lines: lines[:0], blankFrom: -1}
 	s.leaf = &s.leafStore
+	if p := s.positions; p != nil {
+		p.beginLeaf()
+	}
 	return s.leaf
 }
 
@@ -170,7 +176,11 @@ func (s *BlockState) appendParagraphLine(line string) {
 			leaf.context |= token.InlineContextListItemHead
 		}
 	}
-	s.leaf.lines = append(s.leaf.lines, strings.TrimLeft(line, " \t"))
+	text := strings.TrimLeft(line, " \t")
+	s.leaf.lines = append(s.leaf.lines, text)
+	if p := s.positions; p != nil {
+		p.appendLine(p.currentContent(text, 0))
+	}
 }
 
 // startCodeBlock opens a fenced code leaf.
@@ -189,19 +199,30 @@ func (s *BlockState) startIndentedCode(line blockLine) {
 	lf := s.beginLeaf(token.CodeBlock)
 	lf.kind = leafIndentedCode
 	lf.literal = true
+	if p := s.positions; p != nil {
+		p.startIndented(line)
+	}
 	s.appendIndentedLine(line)
 }
 
 func (s *BlockState) appendIndentedLine(line blockLine) {
 	rest := line.consumeIndent(4)
-	s.leaf.lines = append(s.leaf.lines, rest.Text())
+	text := rest.Text()
+	s.leaf.lines = append(s.leaf.lines, text)
+	if p := s.positions; p != nil {
+		p.appendLine(p.content(rest, 0, len(text)))
+	}
 	s.leaf.pendingBlank = 0
 	s.leaf.blankFrom = -1
 }
 
 func (s *BlockState) appendIndentedBlank(line blockLine, blankFrom int) {
 	rest := line.consumeIndent(4)
-	s.leaf.lines = append(s.leaf.lines, rest.Text())
+	text := rest.Text()
+	s.leaf.lines = append(s.leaf.lines, text)
+	if p := s.positions; p != nil {
+		p.appendLine(p.content(rest, 0, len(text)))
+	}
 	s.leaf.pendingBlank++
 	if s.leaf.blankFrom < 0 || blankFrom >= 0 && blankFrom < s.leaf.blankFrom {
 		s.leaf.blankFrom = blankFrom
@@ -224,6 +245,9 @@ func (s *BlockState) commitIndentedBlank() {
 func (s *BlockState) AppendLine(line string) {
 	if s.leaf != nil {
 		s.leaf.lines = append(s.leaf.lines, line)
+		if p := s.positions; p != nil {
+			p.appendLine(p.currentContent(line, 0))
+		}
 	}
 }
 
@@ -271,16 +295,27 @@ func StartAccumulator[S any](s *BlockState, tag token.Tag, scratch S) {
 // document and left out, so the absorbed lines are [BlockState.OpenParagraphContent].
 func PromoteParagraph[S any](s *BlockState, tag token.Tag, scratch S) {
 	var lines []string
+	var sourceLines []sourceContent
 	if s.leaf != nil && s.leaf.node == token.Paragraph {
 		// Leading link reference definitions belong to the document, not to
 		// the promoted block: register them exactly as closing the paragraph
 		// would, and absorb only what follows (as cmark-gfm does).
-		lines = append(lines, s.leaf.lines[leadingDefinitionLines(s.leaf.lines, &s.references):]...)
+		skip := leadingDefinitionLines(s.leaf.lines, &s.references)
+		lines = append(lines, s.leaf.lines[skip:]...)
+		if p := s.positions; p != nil {
+			sourceLines = p.lines[skip:]
+			p.lines = nil
+		}
 	}
 	s.leaf = nil // absorb the paragraph without emitting it
 	lf := s.beginLeafTag(token.CustomLeaf, tag)
 	lf.lines = append(lf.lines, lines...)
 	lf.scratch = scratch
+	if p := s.positions; p != nil && len(sourceLines) > 0 {
+		p.lines = sourceLines
+		p.leafStart = sourceLines[0].start
+		p.promotionEnd = p.line.stop
+	}
 }
 
 // StartLiteral opens a multi-line leaf whose body is verbatim — a `$$` math
@@ -311,3 +346,12 @@ func (s *BlockState) StartsBlock(line Line) bool {
 // so the rule loop then classifies that line with no leaf still open. It is a
 // no-op when nothing is open.
 func (s *BlockState) CloseLeaf() { s.closeLeaf() }
+
+// CloseLeafIncludingLine closes a leaf whose terminator is the current line.
+// The terminator contributes to the source range and is outside the body.
+func (s *BlockState) CloseLeafIncludingLine() {
+	if p := s.positions; p != nil {
+		p.leafEnd = p.line.stop
+	}
+	s.closeLeaf()
+}

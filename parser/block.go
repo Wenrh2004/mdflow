@@ -89,6 +89,7 @@ type BlockState struct {
 	listDepth    int
 	references   referenceResolver
 	document     *documentState
+	positions    *blockSource
 }
 
 func newBlockState(rules *RuleSet) *BlockState {
@@ -99,6 +100,7 @@ func newBlockState(rules *RuleSet) *BlockState {
 // clearing every slot that could otherwise retain the consumed document.
 func (s *BlockState) reset(rules *RuleSet) {
 	s.rules = rules
+	s.positions = nil
 	clear(s.stack)
 	s.stack = s.stack[:0]
 	s.leaf = nil
@@ -128,6 +130,10 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 	s.events = s.events[:0]
 	s.references.input += int64(len(raw)) + 1
 	line := newBlockLine(normalizeSourceLine(raw))
+	if p := s.positions; p != nil {
+		p.beginLine(raw, line.raw)
+		p.rest = line
+	}
 
 	// Fenced code wins: while the container prefix still matches, the line is
 	// either code or the closing fence.
@@ -135,9 +141,14 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 		rest, matched, _ := s.matchPrefix(line)
 		if matched == len(s.stack) {
 			if s.isClosingFence(rest) {
-				s.closeLeaf()
+				s.CloseLeafIncludingLine()
 			} else {
-				s.leaf.lines = append(s.leaf.lines, stripIndentLine(rest, s.leaf.fenceIndent))
+				text := stripIndentLine(rest, s.leaf.fenceIndent)
+				s.leaf.lines = append(s.leaf.lines, text)
+				if p := s.positions; p != nil {
+					body := rest.consumeIndent(s.leaf.fenceIndent)
+					p.appendLine(p.content(body, 0, len(text)))
+				}
 			}
 			return s.events
 		}
@@ -181,6 +192,9 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 	}
 	if matched < len(s.stack) {
 		if s.continuesParagraphLazily(rest, matched) {
+			if p := s.positions; p != nil {
+				p.rest = rest
+			}
 			s.appendParagraphLine(rest.Text())
 			return s.events
 		}
@@ -243,6 +257,9 @@ func (s *BlockState) sealReferences() {
 
 func (s *BlockState) trailingEvents() []token.BlockEvent {
 	s.releaseEvents()
+	if p := s.positions; p != nil {
+		p.synthetic = true
+	}
 	for _, closeDocument := range s.rules.documentClosers {
 		closeDocument(s)
 	}
@@ -335,6 +352,9 @@ func (s *BlockState) matchPrefix(line blockLine) (rest blockLine, matched, blank
 			return rest, i, blankFrom
 		}
 		rest = r
+		if p := s.positions; p != nil && (s.stack[i].node == token.Blockquote || s.stack[i].quoted) {
+			p.stack[i].End = p.line.stop
+		}
 		matched = i + 1
 		if blankFrom < 0 && rest.blank() {
 			blankFrom = matched
@@ -421,6 +441,9 @@ func continueContainer(c *container, line blockLine) (blockLine, bool) {
 // continueLine runs phases two and three: open as many containers as possible,
 // then classify the remainder as a leaf.
 func (s *BlockState) continueLine(rest blockLine) {
+	if p := s.positions; p != nil {
+		p.rest = rest
+	}
 	// A multi-line leaf that owns its own terminator (a table's body rows, a
 	// math block's contents) claims the line before any rule gets a say. The
 	// handlers come from RuleSet, so the core loop needs no knowledge of them.
@@ -461,6 +484,9 @@ func (s *BlockState) continueLine(rest blockLine) {
 			}
 			if r, ok := openContainerRule(cr, s, rest); ok {
 				rest = r
+				if p := s.positions; p != nil {
+					p.rest = rest
+				}
 				opened = true
 				break
 			}
