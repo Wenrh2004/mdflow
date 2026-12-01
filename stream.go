@@ -25,7 +25,8 @@ import (
 
 // Stream is an incremental parse session. Feed it chunks of markdown and it
 // returns the HTML that has become final; Provisional shows a tentative view of
-// the not-yet-closed tail.
+// the not-yet-closed tail. Use [Parser.PatchStream] to update a view of a
+// growing block without rendering its entire body on every chunk.
 type Stream struct {
 	p       *Parser
 	driver  *documentDriver
@@ -37,6 +38,7 @@ type Stream struct {
 
 	speculativeTail    bool
 	sealUndefinedAfter int // streaming seal-undefined policy; 0 keeps strict
+	patchObserver      func(token.BlockEvent, []token.Inline)
 
 	// provCache memoises the rendered bytes of each event Provisional emits,
 	// keyed by emit position and a structural signature. While a list holds its
@@ -360,6 +362,9 @@ func (s *Stream) BlockCount() int {
 
 func (s *Stream) emit(ev token.BlockEvent, inlines []token.Inline) bool {
 	s.p.writeDocumentEvent(&s.out, ev, inlines)
+	if s.patchObserver != nil {
+		s.patchObserver(ev, inlines)
+	}
 	s.commitEpoch++ // the committed base moved; Provisional's cache must not span it
 	return true
 }

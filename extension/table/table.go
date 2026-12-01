@@ -55,6 +55,12 @@ func Syntax(p *parser.RuleSet) {
 	p.AddContinuation(continueTable)
 	p.AddProvisionalPrepare(holdHeader)
 	parser.AddFinalise(p, tableTag, finaliseTable)
+	parser.AddPreview(p, tableTag, previewTable)
+	p.SetPatchKind(tableTag, "table")
+	p.SetPatchKind(tableHeadTag, "table_head")
+	p.SetPatchKind(tableBodyTag, "table_body")
+	p.SetPatchKind(tableRowTag, "table_row")
+	p.SetPatchKind(tableCellTag, "table_cell")
 }
 
 // IsTable reports whether e enters or leaves any part of a table.
@@ -141,25 +147,56 @@ func finaliseTable(s *parser.BlockState, lines []string, scratch tableScratch) {
 	if len(lines) == 0 {
 		return
 	}
-	aligns := scratch.aligns
-	body, rest := partitionRows(lines[1:], len(aligns))
 	if s.TracksSource() {
-		finalisePositionedTable(s, lines[0], body, rest, aligns)
+		body, rest := partitionRows(lines[1:], len(scratch.aligns))
+		finalisePositionedTable(s, lines[0], body, rest, scratch.aligns)
 		return
 	}
-	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableTag})
-	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableHeadTag})
-	emitRow(s, lines[0], aligns, true)
-	s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableHeadTag})
-	if len(body) > 0 {
-		s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableBodyTag})
-		for _, row := range body {
-			emitRow(s, row, aligns, false)
-		}
-		s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableBodyTag})
+	previewTable(lines, scratch, tablePreview{}, true, s.Emit)
+}
+
+type tablePreview struct {
+	header, body, exhausted bool
+	budget                  int
+}
+
+func previewTable(lines []string, scratch tableScratch, state tablePreview, final bool, yield func(token.BlockEvent)) (int, tablePreview) {
+	emit := func(op token.BlockOp, tag token.Tag) {
+		yield(token.BlockEvent{Type: op, Container: token.CustomContainer, Tag: tag})
 	}
-	s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableTag})
-	emitRemainder(s, rest, 0)
+	i := 0
+	if !state.header && len(lines) > 0 {
+		emit(token.OpenBlock, tableTag)
+		emit(token.OpenBlock, tableHeadTag)
+		emitRow(yield, lines[0], scratch.aligns, true)
+		emit(token.CloseBlock, tableHeadTag)
+		state.header, state.budget = true, maxAutocompletedCells
+		i++
+	}
+	for !state.exhausted && i < len(lines) {
+		row := lines[i]
+		state.budget -= max(0, len(scratch.aligns)-countCells(row))
+		if state.budget < 0 {
+			state.exhausted = true
+			break
+		}
+		if !state.body {
+			emit(token.OpenBlock, tableBodyTag)
+			state.body = true
+		}
+		emitRow(yield, row, scratch.aligns, false)
+		i++
+	}
+	if final && state.header {
+		if state.body {
+			emit(token.CloseBlock, tableBodyTag)
+		}
+		emit(token.CloseBlock, tableTag)
+		if i < len(lines) {
+			yield(remainder(lines[i:]))
+		}
+	}
+	return i, state
 }
 
 func partitionRows(rows []string, width int) (body, rest []string) {
@@ -182,43 +219,45 @@ func emitRemainder(s *parser.BlockState, rest []string, first int) {
 	if len(rest) == 0 {
 		return
 	}
-	for i, line := range rest {
-		rest[i] = strings.TrimLeft(line, " \t")
+	trimmed := trimRemainder(rest)
+	s.SetAccumulatorParagraph(first, trimmed)
+	s.Emit(remainderEvent(trimmed))
+}
+
+func trimRemainder(lines []string) []string {
+	trimmed := make([]string, len(lines))
+	for i, line := range lines {
+		trimmed[i] = strings.TrimLeft(line, " \t")
 	}
-	if first > 0 {
-		s.SetAccumulatorParagraph(first, rest)
-	}
-	s.Emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
-		Node: token.Paragraph, Content: strings.Join(rest, "\n"),
-	}})
+	return trimmed
+}
+
+func remainder(lines []string) token.BlockEvent { return remainderEvent(trimRemainder(lines)) }
+
+func remainderEvent(lines []string) token.BlockEvent {
+	return token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
+		Node: token.Paragraph, Content: strings.Join(lines, "\n"),
+	}}
 }
 
 // maxAutocompletedCells bounds the empty cells one table may synthesise for
 // short rows. It matches cmark-gfm's limit and is far above any real table.
 const maxAutocompletedCells = 0x80000
 
-func emitRow(s *parser.BlockState, row string, aligns []token.Align, header bool) {
-	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableRowTag})
+func emitRow(yield func(token.BlockEvent), row string, aligns []token.Align, header bool) {
+	yield(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableRowTag})
 	cells := splitRow(nil, row)
-	for i, cell := range cells {
-		if i >= len(aligns) {
-			break // ignore surplus cells, as GFM requires
+	for i, align := range aligns {
+		// Ignore surplus cells and pad short rows to the header width.
+		var cell string
+		if i < len(cells) {
+			cell = unescapePipes(cells[i])
 		}
-		s.Emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
-			Node:    token.CustomLeaf,
-			Tag:     tableCellTag,
-			Content: unescapePipes(cell),
-			Align:   aligns[i],
-			Header:  header,
+		yield(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
+			Node: token.CustomLeaf, Tag: tableCellTag, Content: cell, Align: align, Header: header,
 		}})
 	}
-	// Short rows are padded with empty cells so every row has the same width.
-	for i := len(cells); i < len(aligns); i++ {
-		s.Emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{
-			Node: token.CustomLeaf, Tag: tableCellTag, Align: aligns[i], Header: header,
-		}})
-	}
-	s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableRowTag})
+	yield(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: tableRowTag})
 }
 
 // splitRow splits a table row on unescaped pipes, dropping the optional leading

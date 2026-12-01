@@ -91,6 +91,12 @@ type BlockState struct {
 	document          *documentState
 	positions         *blockSource
 	speculativeInline bool
+	previewTail       *previewTail // only on a compact patch snapshot
+}
+
+type previewTail struct {
+	events int
+	cursor any
 }
 
 func newBlockState(rules *RuleSet) *BlockState {
