@@ -350,6 +350,10 @@ func (s *InlineState) Src() string { return s.src }
 // Pos returns the current scan offset.
 func (s *InlineState) Pos() int { return s.pos }
 
+// IsInLinkLabel reports whether a link or image opener is on the bracket stack,
+// including inactive link openers.
+func (s *InlineState) IsInLinkLabel() bool { return s.bracketTop != noInlineIndex }
+
 // Context reports structural facts supplied by the block phase for this leaf.
 // It is empty for standalone fragment parsing and recursive extension parses.
 func (s *InlineState) Context() token.InlineContext { return s.context }
