@@ -19,6 +19,8 @@ func TestRenderHTML(t *testing.T) {
 	}{
 		{"atx heading", "# Title\n", "<h1>Title</h1>\n"},
 		{"closed atx", "## Title ##\n", "<h2>Title</h2>\n"},
+		{"atx heading keeps form feed", "# \f0\n", "<h1>\f0</h1>\n"},
+		{"atx heading keeps nbsp", "# \u00a0x\n", "<h1>\u00a0x</h1>\n"},
 		{"setext h1", "Title\n=====\n", "<h1>Title</h1>\n"},
 		{"setext h2", "Title\n-----\n", "<h2>Title</h2>\n"},
 		{"paragraph", "hello world\n", "<p>hello world</p>\n"},
