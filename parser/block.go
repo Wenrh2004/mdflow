@@ -321,17 +321,24 @@ func (s *BlockState) continuesParagraphLazily(line blockLine, matched int) bool 
 			return false
 		}
 	}
+	return !s.lineInterruptsParagraph(line)
+}
+
+// lineInterruptsParagraph reports whether any registered container or leaf
+// rule would start an interrupting block on line. It is pure: it never calls
+// Open.
+func (s *BlockState) lineInterruptsParagraph(line blockLine) bool {
 	for _, rule := range s.rules.containerRules {
 		if interruptsParagraph(rule, line) {
-			return false
+			return true
 		}
 	}
 	for _, rule := range s.rules.leafRules {
 		if interruptsParagraph(rule, line) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // blockParagraphInterruptor is the built-ins' spelling of ParagraphInterruptor

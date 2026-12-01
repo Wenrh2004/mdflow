@@ -65,12 +65,30 @@ func TestTableRenders(t *testing.T) {
 	}
 }
 
-// A table ends at the first line without a pipe; what follows is an ordinary
-// block, proving the continuation closes the leaf cleanly.
-func TestTableEndsAtNonRow(t *testing.T) {
-	got := newParser().HTML("| a |\n| - |\n| 1 |\nafter\n")
-	if !strings.Contains(got, "</table>\n<p>after</p>\n") {
-		t.Errorf("table did not close before the following paragraph: %q", got)
+// A following non-blank line with no pipe is still a table row, padded to the
+// header width. A later blank line ends the table, and the next line is a
+// paragraph (official GFM 0.29 example 202, start_line 3425).
+func TestTableContinuesOnPipelessRow(t *testing.T) {
+	got := newParser().HTML("| abc | def |\n| --- | --- |\n| bar | baz |\nbar\n\nbar\n")
+	want := "<table>\n<thead>\n<tr>\n<th>abc</th>\n<th>def</th>\n</tr>\n</thead>\n" +
+		"<tbody>\n<tr>\n<td>bar</td>\n<td>baz</td>\n</tr>\n" +
+		"<tr>\n<td>bar</td>\n<td></td>\n</tr>\n</tbody>\n</table>\n" +
+		"<p>bar</p>\n"
+	if got != want {
+		t.Errorf("HTML()\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// A following line that starts another block ends the table, so the
+// continuation still closes the leaf for the rule loop (official GFM 0.29
+// example 201, start_line 3400).
+func TestTableEndsWhenNextLineStartsBlock(t *testing.T) {
+	got := newParser().HTML("| abc | def |\n| --- | --- |\n| bar | baz |\n> bar\n")
+	want := "<table>\n<thead>\n<tr>\n<th>abc</th>\n<th>def</th>\n</tr>\n</thead>\n" +
+		"<tbody>\n<tr>\n<td>bar</td>\n<td>baz</td>\n</tr>\n</tbody>\n</table>\n" +
+		"<blockquote>\n<p>bar</p>\n</blockquote>\n"
+	if got != want {
+		t.Errorf("HTML()\n got: %q\nwant: %q", got, want)
 	}
 }
 
