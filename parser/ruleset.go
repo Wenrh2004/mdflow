@@ -98,6 +98,8 @@ type RuleSet struct {
 	// closes. Keyed by the leaf's tag, so the core state machine can close a
 	// table (or anything shaped like one) without knowing what a table is.
 	finalisers          map[token.Tag]finalise
+	previews            map[token.Tag]blockPreview
+	patchKinds          map[token.Tag]string
 	documentClosers     []func(s *BlockState)
 	provisionalPrepares []func(s *BlockState)
 }
@@ -111,6 +113,8 @@ type Continuation func(s *BlockState, line Line) bool
 // only way to install one and unboxes back to the caller's type, so an extension
 // author never writes the any or the assertion themselves.
 type finalise func(s *BlockState, lines []string, scratch any)
+
+type blockPreview func([]string, any, any, bool, func(token.BlockEvent)) (int, any)
 
 // New builds a RuleSet with the built-in CommonMark 0.31.2 rules registered,
 // including indented code, reference definitions and reference links/images.
@@ -177,6 +181,12 @@ func (c *RuleSet) Clone() *RuleSet {
 	}
 	for k, v := range c.finalisers {
 		out.finalisers[k] = v
+	}
+	for k, v := range c.previews {
+		out.setPreview(k, v)
+	}
+	for k, v := range c.patchKinds {
+		out.SetPatchKind(k, v)
 	}
 	for k, v := range c.inline.rules {
 		if v != nil {
@@ -268,6 +278,42 @@ func AddFinalise[S any](c *RuleSet, tag token.Tag, fn func(s *BlockState, lines 
 		fn(s, lines, zero)
 	}
 }
+
+// AddPreview registers an incremental view of an accumulator's final event
+// sequence. It runs only for patch streams. The hook reads unconsumed lines and
+// immutable scratch, starting from a zero cursor. It returns the number of
+// lines consumed and a new cursor, without changing the old cursor or lines.
+// Events go to yield, never to BlockState.Emit. Each call emits the next
+// event prefix in finalisation order. With final set it emits the remainder,
+// including container closes. A previewable continuation must be able to run
+// on a snapshot whose already-previewed lines have been removed.
+func AddPreview[S, C any](c *RuleSet, tag token.Tag, fn func([]string, S, C, bool, func(token.BlockEvent)) (int, C)) {
+	c.setPreview(tag, func(lines []string, scratch, cursor any, final bool, yield func(token.BlockEvent)) (int, any) {
+		s, _ := scratch.(S)
+		state, _ := cursor.(C)
+		consumed, next := fn(lines, s, state, final, yield)
+		return consumed, next
+	})
+}
+
+func (c *RuleSet) setPreview(tag token.Tag, fn blockPreview) {
+	if c.previews == nil {
+		c.previews = make(map[token.Tag]blockPreview)
+	}
+	c.previews[tag] = fn
+}
+
+// SetPatchKind gives an extension tag a kind defined by mdflow's patch protocol.
+// Unregistered tags use the custom kind.
+func (c *RuleSet) SetPatchKind(tag token.Tag, kind string) {
+	if c.patchKinds == nil {
+		c.patchKinds = make(map[token.Tag]string)
+	}
+	c.patchKinds[tag] = kind
+}
+
+// PatchKind returns the protocol kind registered for tag, or an empty string.
+func (c *RuleSet) PatchKind(tag token.Tag) string { return c.patchKinds[tag] }
 
 // ParseInline parses a leaf block's text into inline tokens.
 //

@@ -156,7 +156,10 @@ func (d *documentDriver) Close(emit documentEmitter) bool {
 // rebound to the cloned BlockState so speculative sealing cannot affect the
 // live resolver.
 func (d *documentDriver) clone() *documentDriver {
-	blocks := d.blocks.Clone()
+	return d.cloneWithBlocks(d.blocks.Clone())
+}
+
+func (d *documentDriver) cloneWithBlocks(blocks drive.Block) *documentDriver {
 	// sealUndefinedAfter is intentionally not copied: the clone exists for a
 	// Provisional snapshot, whose Close seals the resolver unconditionally, so an
 	// undefined reference already resolves to literal text without the policy.

@@ -21,8 +21,9 @@ func eachLine(src string, fn func(line string) bool) { drive.EachLine(src, fn) }
 type blockDriver BlockState
 
 var (
-	_ drive.Block  = (*blockDriver)(nil)
-	_ drive.Cursor = (*inlineCursor)(nil)
+	_ drive.Block      = (*blockDriver)(nil)
+	_ drive.PatchBlock = (*blockDriver)(nil)
+	_ drive.Cursor     = (*inlineCursor)(nil)
 )
 
 func (d *blockDriver) state() *BlockState { return (*BlockState)(d) }
@@ -38,6 +39,37 @@ func (d *blockDriver) ReferenceFingerprint() uint64            { return d.state(
 func (d *blockDriver) Total() int                              { return d.state().total() }
 func (d *blockDriver) Clone() drive.Block                      { return (*blockDriver)(d.state().clone()) }
 func (d *blockDriver) Reset()                                  { d.state().reset(d.rules) }
+
+func (d *blockDriver) PatchState() drive.PatchState {
+	view := drive.PatchState{Seq: d.seq, Depth: len(d.stack), Held: d.held}
+	if lf := d.leaf; lf != nil {
+		view.HasLeaf = true
+		view.Leaf = token.Leaf{Node: lf.node, Tag: lf.tag, Info: lf.info, Literal: lf.literal, Context: lf.context}
+		view.Lines = lf.lines[:len(lf.lines)-lf.pendingBlank]
+		view.Preview = d.rules.previews[lf.tag] != nil
+	}
+	return view
+}
+
+func (d *blockDriver) PatchLooseLists(yield func(int)) {
+	for _, c := range d.stack {
+		if c.node == token.List && c.loose {
+			yield(d.seq + c.openEvent)
+		}
+	}
+}
+
+func (d *blockDriver) PatchPreview(lines []string, cursor any, final bool, yield func(token.BlockEvent)) (int, any) {
+	return d.rules.previews[d.leaf.tag](lines, d.leaf.scratch, cursor, final, yield)
+}
+
+func (d *blockDriver) PatchClone(held, lines, events int, cursor any) drive.Block {
+	out := d.state().cloneTail(held, lines)
+	if events > 0 {
+		out.previewTail = &previewTail{events: events, cursor: cursor}
+	}
+	return (*blockDriver)(out)
+}
 
 func (d *blockDriver) SetSpeculativeInline(enabled bool) { d.speculativeInline = enabled }
 

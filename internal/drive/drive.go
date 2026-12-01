@@ -51,6 +51,25 @@ type Block interface {
 	Reset()
 }
 
+// PatchBlock is the read-only frontier used by an explicitly enabled patch
+// stream. The returned slices are valid until the next block operation.
+type PatchBlock interface {
+	PatchState() PatchState
+	PatchLooseLists(yield func(int))
+	PatchPreview(lines []string, cursor any, final bool, yield func(token.BlockEvent)) (int, any)
+	PatchClone(held, lines, events int, cursor any) Block
+}
+
+// PatchState describes held events and the leaf at their right edge.
+type PatchState struct {
+	Seq, Depth int
+	Held       []token.BlockEvent
+	Leaf       token.Leaf
+	Lines      []string
+	HasLeaf    bool
+	Preview    bool
+}
+
 // Cursor is an inline scan paused at an unresolved reference.
 type Cursor interface {
 	// Resume continues the scan; complete is false while the reference is

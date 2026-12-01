@@ -204,6 +204,13 @@ func (s *BlockState) closeLeaf() {
 	s.leaf = nil
 	if fn := s.rules.finalisers[lf.tag]; fn != nil {
 		lines := lf.lines
+		if tail := s.previewTail; tail != nil {
+			s.previewTail = nil
+			s.seq += tail.events
+			s.rules.previews[lf.tag](lines, lf.scratch, tail.cursor, true, s.emit)
+			s.releaseLeafSlot(lines)
+			return
+		}
 		if p := s.positions; p != nil {
 			p.beginFinalise()
 		}
@@ -289,9 +296,11 @@ func joinLines(lines []string) string {
 // Clone snapshots the state machine so a caller can speculatively feed it a
 // partial line without disturbing the real parse. Used for the provisional view
 // of a streaming tail.
-func (s *BlockState) clone() *BlockState {
+func (s *BlockState) clone() *BlockState { return s.cloneTail(0, 0) }
+
+func (s *BlockState) cloneTail(held, lines int) *BlockState {
 	out := &BlockState{
-		rules: s.rules, seq: s.seq,
+		rules: s.rules, seq: s.seq + held,
 		holdingQuote: s.holdingQuote, holdingLists: s.holdingLists, listDepth: s.listDepth,
 	}
 	s.references.cloneInto(&out.references)
@@ -300,10 +309,16 @@ func (s *BlockState) clone() *BlockState {
 		out.document = &document
 	}
 	out.stack = append([]container(nil), s.stack...)
-	out.held = append([]token.BlockEvent(nil), s.held...)
+	if held > 0 {
+		for i := range out.stack {
+			c := &out.stack[i]
+			c.openEvent = max(-1, c.openEvent-held)
+		}
+	}
+	out.held = append([]token.BlockEvent(nil), s.held[held:]...)
 	if s.leaf != nil {
 		out.leafStore = *s.leaf // scratch is immutable after StartAccumulator
-		out.leafStore.lines = append([]string(nil), s.leaf.lines...)
+		out.leafStore.lines = append([]string(nil), s.leaf.lines[lines:]...)
 		out.leaf = &out.leafStore
 	}
 	return out
