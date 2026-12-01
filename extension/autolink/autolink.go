@@ -2,7 +2,7 @@
 //
 // Bare `www.`, `http://`, `https://`, and `ftp://` URLs, and email addresses,
 // become links without angle brackets, following the Autolinks (extension)
-// rules in GitHub Flavored Markdown 0.29. Core CommonMark autolinks in
+// rules in GitHub Flavoured Markdown 0.29. Core CommonMark autolinks in
 // `<…>` are unchanged and stay in the parser; this package does not import or
 // replace them.
 package autolink
