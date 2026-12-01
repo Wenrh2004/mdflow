@@ -12,7 +12,6 @@ import (
 	gmhtml "github.com/yuin/goldmark/renderer/html"
 
 	"github.com/Wenrh2004/mdflow"
-	"github.com/Wenrh2004/mdflow/extension/gfm"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
 )
 
@@ -122,43 +121,5 @@ func TestGoldmarkCommonMarkDifferential(t *testing.T) {
 		if !seen[id] {
 			t.Errorf("approved-diff example %d (%s) was not observed as a goldmark disagreement; remove it or fix the reason: %s", id, d.Section, d.Reason)
 		}
-	}
-}
-
-// TestGFMPipelessTableRowDifferential records the GFM pipeless-row deviation
-// tracked by issue #8 (often cited there as example 201). goldmark follows
-// the GFM spec and treats the pipeless line as a table row; mdflow currently
-// ends the table. When mdflow matches goldmark, this test should be deleted
-// and issue #8 updated — do not keep a stale expected mismatch.
-func TestGFMPipelessTableRowDifferential(t *testing.T) {
-	markdown := "| abc | def |\n| --- | --- |\n| bar | baz |\nbar\n\nbar\n"
-	wantRow := normalizeHTML(`<table>
-<thead>
-<tr>
-<th>abc</th>
-<th>def</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>bar</td>
-<td>baz</td>
-</tr>
-<tr>
-<td>bar</td>
-<td></td>
-</tr>
-</tbody>
-</table>
-<p>bar</p>
-`)
-	mdflowHTML := normalizeHTML(mdflow.New(mdflow.WithExtensions(gfm.GFM)).HTML(markdown))
-	goldmarkHTML := normalizeHTML(renderGoldmark(t, goldmarkGFM, markdown))
-
-	if goldmarkHTML != wantRow {
-		t.Fatalf("goldmark no longer treats the pipeless line as a table row; the issue #8 oracle moved\n got: %q\nwant: %q", goldmarkHTML, wantRow)
-	}
-	if mdflowHTML == goldmarkHTML {
-		t.Fatal("mdflow now matches goldmark on the GFM pipeless table row; remove this test and close or update issue #8")
 	}
 }
