@@ -7,7 +7,7 @@ type bareLinkDestinationCache struct {
 	stack      []int
 }
 
-func (c *bareLinkDestinationCache) prepare(src string, work *int) {
+func (c *bareLinkDestinationCache) prepare(src string, work *int, speculative bool) {
 	if c.ready {
 		return
 	}
@@ -65,6 +65,10 @@ func (c *bareLinkDestinationCache) prepare(src string, work *int) {
 			close := c.parenClose[i]
 			if close == noInlineIndex {
 				c.end[i] = noInlineIndex
+				if speculative && c.end[i+1] == n {
+					// The destination ends mid-parenthesis, with no invalid bytes.
+					c.end[i] = n
+				}
 			} else {
 				c.end[i] = c.end[close+1]
 			}
@@ -97,13 +101,16 @@ func scanInlineLinkTail(s *InlineState, start int) (dest, title string, next int
 	if pos > beforeSeparator && pos < len(src) && isLinkTitleOpener(src[pos]) {
 		var titleOK bool
 		title, pos, titleOK = scanInlineLinkTitle(src, pos, work)
-		if !titleOK {
+		if !titleOK && !(s.Speculative() && pos == len(src)) {
 			return "", "", 0, false
 		}
 		pos = scanInlineLinkSpace(src, pos, work)
 	}
 
 	if pos >= len(src) || src[pos] != ')' {
+		if s.Speculative() && pos == len(src) {
+			return unescapeSource(dest), unescapeSource(title), pos, true
+		}
 		return "", "", 0, false
 	}
 	*work++
@@ -165,10 +172,13 @@ func scanInlineLinkDestination(s *InlineState, start int) (string, int, bool) {
 				pos++
 			}
 		}
+		if s.Speculative() {
+			return src[start+1:], pos, true
+		}
 		return "", 0, false
 	}
 
-	s.bareLinkDest.prepare(src, work)
+	s.bareLinkDest.prepare(src, work, s.Speculative())
 	pos := s.bareLinkDest.end[start]
 	*work++
 	if pos == noInlineIndex {
@@ -217,7 +227,5 @@ func scanInlineLinkTitle(src string, start int, work *int) (string, int, bool) {
 		}
 		pos++
 	}
-	return "", 0, false
+	return "", pos, false // reached EOF inside the title
 }
-
-// scanEmphasisFlanking implements CommonMark's left/right-flanking tests. Go's

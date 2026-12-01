@@ -106,22 +106,7 @@ func processEmphasis(s *InlineState, stackBottom int) int {
 		}
 
 		opener := &s.delimiters[openerIndex]
-		use := 1
-		node := token.Emph
-		if opener.count >= 2 && closer.count >= 2 {
-			use = 2
-			node = token.Strong
-		}
-
-		open := s.insertAfter(opener.item, token.Inline{Node: node})
-		closeItem := s.insertBefore(closer.item, token.Inline{Node: node, Close: true})
-		if p := s.positions; p != nil {
-			p.pair(opener.item, closer.item, open, closeItem, use)
-		}
-		opener.count -= use
-		closer.count -= use
-		s.items[opener.item].delimiterLen = opener.count
-		s.items[closer.item].delimiterLen = closer.count
+		s.pairEmphasis(opener, closer)
 
 		for between := opener.next; between != current; {
 			next := s.delimiters[between].next
@@ -146,13 +131,67 @@ func processEmphasis(s *InlineState, stackBottom int) int {
 		// may close another, outer emphasis span.
 	}
 
+	return work
+}
+
+func (s *InlineState) pairEmphasis(opener, closer *delimiter) {
+	use := 1
+	node := token.Emph
+	if opener.count >= 2 && closer.count >= 2 {
+		use = 2
+		node = token.Strong
+	}
+
+	open := s.insertAfter(opener.item, token.Inline{Node: node})
+	closeItem := s.insertBefore(closer.item, token.Inline{Node: node, Close: true})
+	if p := s.positions; p != nil {
+		p.pair(opener.item, closer.item, open, closeItem, use)
+	}
+	opener.count -= use
+	closer.count -= use
+	s.items[opener.item].delimiterLen = opener.count
+	s.items[closer.item].delimiterLen = closer.count
+}
+
+func (s *InlineState) clearDelimiters(stackBottom int) int {
 	// Delimiters in a completed link's text must not match delimiters outside
 	// that link. Their marker items remain literal; only stack metadata goes.
+	work := 0
 	for s.delimiterTail != stackBottom && s.delimiterTail != noInlineIndex {
 		s.removeDelimiter(s.delimiterTail)
 		work++
 	}
 
+	return work
+}
+
+// completeOpenEmphasis pairs remaining openers from the inside out, placing
+// each virtual closer after the entire body, including any inner emphasis.
+func (s *InlineState) completeOpenEmphasis() int {
+	work := 0
+	for s.delimiterTail != noInlineIndex {
+		index := s.delimiterTail
+		candidate := s.delimiters[index]
+		s.removeDelimiter(index)
+		work++
+		if !candidate.canOpen || candidate.item == s.tail {
+			continue
+		}
+		// A virtual closer needs an item for pairing but never becomes text.
+		closer := delimiter{
+			item: s.appendItem(inlineItem{}), char: candidate.char,
+			count: candidate.count, original: candidate.count, canClose: true,
+		}
+		opener := &s.delimiters[index]
+		if !violatesRuleOfThree(opener, &closer) {
+			for opener.count > 0 {
+				s.pairEmphasis(opener, &closer)
+				work++
+			}
+			s.removeItem(opener.item)
+		}
+		s.removeItem(closer.item)
+	}
 	return work
 }
 

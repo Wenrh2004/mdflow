@@ -44,9 +44,9 @@ func FuzzAllProfiles(f *testing.F) {
 	})
 }
 
-func stream(p *mdflow.Parser, src string, chunk int) string {
+func stream(p *mdflow.Parser, src string, chunk int, opts ...mdflow.StreamOption) string {
 	var b strings.Builder
-	s := p.Stream()
+	s := p.Stream(opts...)
 	for len(src) > 0 {
 		n := min(chunk, len(src))
 		b.WriteString(s.Feed(src[:n]))

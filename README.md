@@ -377,6 +377,21 @@ io.Copy(w, modelOutput)   // or io.WriteString(w, chunk) per token
 w.Close()                 // flushes the tail; does not close resp
 ```
 
+Pass `mdflow.SpeculativeTail()` to `p.Stream(...)` or `p.NewWriter(w, ...)` to
+reduce flicker in `Provisional()`. The snapshot completes open emphasis, code
+spans and enabled `~~` strikethrough, `==` highlight and math spans once they
+have content. Bare trailing openers, a single `$` followed by a digit, and
+unfinished subscript (`~`), superscript (`^`) and spoiler (`||`) stay literal.
+Links and images are completed only after `](`, using the destination so far
+(even if empty or missing `>`) and dropping any incomplete title. Normal URL
+handling applies. With tables enabled, any single-line open paragraph with a
+pipe, including prose such as `this | that`, is withheld until a following line
+decides whether it is a table header.
+
+Committed output still follows the normal parser rules. On `Finish()` (or
+`Writer.Close()`), syntax that never closed reverts to its normal parse, often
+as literal text. The planned LLM profile (#9) should enable this option.
+
 ### Extending
 
 A capability declares its syntax and its output together. This one changes only

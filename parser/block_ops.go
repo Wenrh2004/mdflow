@@ -105,6 +105,17 @@ func (s *BlockState) OpenParagraphContent() []string {
 	return lines[leadingDefinitionLines(lines, nil):]
 }
 
+// DiscardOpenParagraph drops the open paragraph without emitting it, while
+// retaining any leading link reference definitions. It is a no-op when there
+// is no open paragraph.
+func (s *BlockState) DiscardOpenParagraph() {
+	if s.leaf == nil || s.leaf.node != token.Paragraph {
+		return
+	}
+	leadingDefinitionLines(s.leaf.lines, &s.references)
+	s.leaf = nil
+}
+
 // leadingDefinitionLines reports how many of lines the maximal leading run of
 // reference definitions occupies, registering each definition with resolver
 // when it is non-nil. A definition always ends at a line ending, so the run

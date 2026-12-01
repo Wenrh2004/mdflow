@@ -73,6 +73,10 @@ func (r wrapRule) Match(s *parser.InlineState) bool {
 	}
 	rest := src[i+len(r.delim):]
 	end := strings.Index(rest, r.delim)
+	width := len(r.delim)
+	if end < 0 && r.tag == highlightTag && s.Speculative() {
+		end, width = len(rest), 0
+	}
 	if end <= 0 {
 		return false
 	}
@@ -84,7 +88,7 @@ func (r wrapRule) Match(s *parser.InlineState) bool {
 	s.Emit(token.Inline{Node: token.Custom, Tag: r.tag})
 	s.EmitAll(inner)
 	s.Emit(token.Inline{Node: token.Custom, Tag: r.tag, Close: true})
-	s.Advance(len(r.delim)*2 + end)
+	s.Advance(len(r.delim) + end + width)
 	return true
 }
 

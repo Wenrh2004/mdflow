@@ -89,6 +89,9 @@ func (codeSpanRule) Match(s *InlineState) bool {
 	if end, ok := s.findBacktickClose(i+n, n); ok {
 		s.Emit(token.Inline{Node: token.CodeSpan, Text: normalizeCodeSpan(src[i+n : end])})
 		s.pos = end + n
+	} else if s.Speculative() && i+n < len(src) {
+		s.Emit(token.Inline{Node: token.CodeSpan, Text: normalizeCodeSpan(src[i+n:])})
+		s.pos = len(src)
 	} else {
 		s.AddText(src[i : i+n]) // unmatched run is literal
 		s.pos += n
@@ -225,6 +228,7 @@ func (s *InlineState) completeBracket(bracketIndex int, dest, title string, afte
 	s.bracketTop = opener.prev
 	s.flush()
 	s.work += processEmphasis(s, opener.delimiterBottom)
+	s.work += s.clearDelimiters(opener.delimiterBottom)
 	node := token.Link
 	if opener.image {
 		node = token.Image
@@ -355,4 +359,10 @@ func (emphasisRule) Match(s *InlineState) bool {
 
 type emphasisPost struct{}
 
-func (emphasisPost) process(s *InlineState) int { return processEmphasis(s, noInlineIndex) }
+func (emphasisPost) process(s *InlineState) int {
+	work := processEmphasis(s, noInlineIndex)
+	if s.Speculative() {
+		return work + s.completeOpenEmphasis()
+	}
+	return work + s.clearDelimiters(noInlineIndex)
+}

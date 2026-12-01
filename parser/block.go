@@ -84,12 +84,13 @@ type BlockState struct {
 	events []token.BlockEvent
 	held   []token.BlockEvent // events awaiting list layout or a quoted container's first child
 
-	holdingQuote bool
-	holdingLists bool
-	listDepth    int
-	references   referenceResolver
-	document     *documentState
-	positions    *blockSource
+	holdingQuote      bool
+	holdingLists      bool
+	listDepth         int
+	references        referenceResolver
+	document          *documentState
+	positions         *blockSource
+	speculativeInline bool
 }
 
 func newBlockState(rules *RuleSet) *BlockState {
@@ -101,6 +102,7 @@ func newBlockState(rules *RuleSet) *BlockState {
 func (s *BlockState) reset(rules *RuleSet) {
 	s.rules = rules
 	s.positions = nil
+	s.speculativeInline = false
 	clear(s.stack)
 	s.stack = s.stack[:0]
 	s.leaf = nil
@@ -327,7 +329,7 @@ func (s *BlockState) appendInline(dst []token.Inline, leaf token.Leaf) ([]token.
 	}
 	switch leaf.Node {
 	case token.Heading, token.Paragraph, token.CustomLeaf:
-		tokens, cursor, _ := s.rules.inline.startContext(dst, leaf.Content, leaf.Context, &s.references, s.document)
+		tokens, cursor, _ := s.rules.inline.startContext(dst, leaf.Content, leaf.Context, &s.references, s.document, s.speculativeInline)
 		return tokens, cursor
 	default:
 		return nil, nil

@@ -129,27 +129,41 @@ func (backslashMathRule) Match(s *parser.InlineState) bool {
 func (m *mathScanMemo) match(s *parser.InlineState, kind mathDelimiter, closer string) bool {
 	src, pos := s.Src(), s.Pos()
 	start := pos + len(closer)
+	display := kind == displayDollar || kind == bracketMath
 	miss := &m.noClose[kind]
+	var end, width int
 	if start >= miss.from && start < miss.until {
 		s.AddWork(1)
-		return false
+		end = miss.until - 1
+	} else {
+		var found bool
+		end, found = scanMathClose(src, start, closer, display)
+		if found {
+			width = len(closer)
+			s.AddWork(end + width - start)
+		} else {
+			s.AddWork(min(end+1, len(src)) - start)
+			miss.from, miss.until = start, end+1
+		}
 	}
-
-	display := kind == displayDollar || kind == bracketMath
-	end, found := scanMathClose(src, start, closer, display)
-	if !found {
-		s.AddWork(min(end+1, len(src)) - start)
-		miss.from, miss.until = start, end+1
-		return false
+	if width == 0 {
+		if !s.Speculative() || end <= start {
+			return false
+		}
+		if kind == inlineDollar {
+			next, _ := utf8.DecodeRuneInString(src[start:])
+			if unicode.IsDigit(next) {
+				return false // leave a possible currency amount as prose
+			}
+		}
 	}
 
 	tag := mathTag
 	if display {
 		tag = mathDisplayTag
 	}
-	s.AddWork(end + len(closer) - start)
 	s.Emit(token.Inline{Node: token.Custom, Tag: tag, Text: src[start:end]})
-	s.Advance(end + len(closer) - pos)
+	s.Advance(end + width - pos)
 	return true
 }
 
