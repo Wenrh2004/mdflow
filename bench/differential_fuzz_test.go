@@ -269,13 +269,13 @@ func normalizedOracleHTML(s string) string {
 	return s
 }
 
-func renderGoldmarkOracle(md goldmark.Markdown, src string) (out string, err error, panicked any) {
+func renderGoldmarkOracle(md goldmark.Markdown, src string) (out string, panicked any, err error) {
 	defer func() {
 		panicked = recover()
 	}()
 	var buf bytes.Buffer
 	err = md.Convert([]byte(src), &buf)
-	return buf.String(), err, nil
+	return buf.String(), nil, err
 }
 
 func checkGoldmarkDiff(t *testing.T, src, mdflowHTML, goldmarkHTML string, approved map[string]goldmarkApprovedDiff, seen map[string]bool) {
@@ -346,7 +346,7 @@ func goldmarkLowercaseHTMLDeclarationQuirk(src, mdflowHTML, goldmarkHTML string)
 func compareProfile(t *testing.T, src string, mdflowParser *mdflow.Parser, oracle goldmark.Markdown, approved map[string]goldmarkApprovedDiff, seen map[string]bool) {
 	t.Helper()
 	src = comparableMarkdown(src)
-	out, err, panicked := renderGoldmarkOracle(oracle, src)
+	out, panicked, err := renderGoldmarkOracle(oracle, src)
 	if panicked != nil {
 		t.Fatalf("goldmark panicked: %v\nmarkdown: %q", panicked, src)
 	}
@@ -368,7 +368,7 @@ func fuzzCompareProfile(t *testing.T, src string, mdflowParser *mdflow.Parser, o
 		return
 	}
 	src = comparableMarkdown(src)
-	out, err, panicked := renderGoldmarkOracle(oracle, src)
+	out, panicked, err := renderGoldmarkOracle(oracle, src)
 	if panicked != nil || err != nil {
 		// goldmark rejected or panicked on this input; it is not a comparable oracle result.
 		return

@@ -649,9 +649,6 @@ The suite pins the properties the design claims: chunked streaming is
 byte-identical to batch parsing at every chunk size; a middleware chain and the
 no-middleware fast path produce identical markup; a derived parser never mutates
 its parent; and a shared parser is race-free under 64 concurrent goroutines.
-The `bench` module also compares normalised HTML against goldmark on the
-CommonMark 0.31.2 examples; known disagreements live in
-`bench/testdata/goldmark-approved-diffs.json`.
 
 Before committing, run the `verify` skill in `.claude/skills/verify/`. The
 review contract is `REVIEW.md`, read from `master`.
@@ -661,7 +658,13 @@ runs the official GFM 0.29 suite (`TestGFMConformance`); known gaps are listed
 in [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json)
 and fail the test if they go stale or a new miss appears.
 
-`bench` compares mdflow and goldmark on normalised HTML for the CommonMark and official GFM profiles (`TestGoldmarkCommonMarkDifferential`, `TestGoldmarkGFMDifferential`) and exposes matching `FuzzGoldmarkCommonMark` and `FuzzGoldmarkGFM` targets. Known goldmark HTML-dialect differences are canonicalised in the comparison; remaining disagreements must be listed in [`bench/testdata/goldmark-approved-diffs.json`](bench/testdata/goldmark-approved-diffs.json) or [`bench/testdata/goldmark-gfm-approved-diffs.json`](bench/testdata/goldmark-gfm-approved-diffs.json) with a reason.
+The `bench` module compares mdflow's normalised HTML against goldmark for the
+CommonMark and official GFM profiles (`TestGoldmarkCommonMarkDifferential` and
+`TestGoldmarkGFMDifferential`) and exposes `FuzzGoldmarkCommonMark` and
+`FuzzGoldmarkGFM`. The comparison canonicalises known goldmark HTML-dialect
+quirks. Remaining disagreements must be listed with a reason in
+[`bench/testdata/goldmark-approved-diffs.json`](bench/testdata/goldmark-approved-diffs.json)
+or [`bench/testdata/goldmark-gfm-approved-diffs.json`](bench/testdata/goldmark-gfm-approved-diffs.json).
 
 ## License
 
