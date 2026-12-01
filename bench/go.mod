@@ -14,6 +14,7 @@ require (
 require (
 	github.com/Wenrh2004/mdflow/extension/alert v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/autolink v0.1.0 // indirect
+	github.com/Wenrh2004/mdflow/extension/footnote v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/hashtag v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/math v0.1.0 // indirect
 	github.com/Wenrh2004/mdflow/extension/memos v0.1.0 // indirect
@@ -31,6 +32,8 @@ replace github.com/Wenrh2004/mdflow/all => ../all
 replace github.com/Wenrh2004/mdflow/extension/alert => ../extension/alert
 
 replace github.com/Wenrh2004/mdflow/extension/autolink => ../extension/autolink
+
+replace github.com/Wenrh2004/mdflow/extension/footnote => ../extension/footnote
 
 replace github.com/Wenrh2004/mdflow/extension/gfm => ../extension/gfm
 
