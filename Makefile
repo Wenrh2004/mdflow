@@ -1,11 +1,12 @@
 # mdflow is a multi-module workspace: the core module, an all-in-one umbrella,
 # each extension under extension/, and the bench harness. These targets fan every
 # check across every module so a single `make test` covers the whole repository.
+# Use `make coverage` for a cross-package coverage report.
 
 # Every directory holding a go.mod, relative to the repo root.
 MODULES := $(shell find . -name go.mod -not -path '*/.*' -exec dirname {} \;)
 
-.PHONY: all test race lint fuzz work-sync tidy fmt vet build clean check-modules release
+.PHONY: all test race coverage lint fuzz work-sync tidy fmt vet build clean check-modules release
 
 all: build vet test
 
@@ -26,6 +27,10 @@ test race:
 	@set -e; for m in $(MODULES); do \
 		echo "== test $$m =="; (cd $$m && go test -race -cover ./...); \
 	done
+
+# coverage writes a report from full-module coverage profiles.
+coverage:
+	scripts/coverage.sh
 
 # lint runs golangci-lint across every module.
 lint:

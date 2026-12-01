@@ -48,6 +48,27 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: go test -count=1 -run 'Linear' ./...
 
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+      - name: collect cross-package coverage
+        run: |
+          status=0
+          scripts/coverage.sh || status=$?
+          if [ -f coverage-report/summary.md ]; then
+            cat coverage-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('coverage-report/summary.md') != ''
+        with:
+          name: coverage-report
+          path: coverage-report/
+
   lint:
     needs: modules
     runs-on: ubuntu-latest

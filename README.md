@@ -645,6 +645,11 @@ go test -race ./...                  # concurrent sharing of a Parser
 go test -bench . -benchmem ./bench/...
 ```
 
+CI publishes a `-coverpkg=./...` coverage report as a job summary and artifact.
+Package-local `-cover` understates coverage for packages such as `renderer/html`,
+whose code also runs in tests elsewhere in the core module. Run `make coverage`
+to generate the report locally in `coverage-report/`.
+
 The suite pins the properties the design claims: chunked streaming is
 byte-identical to batch parsing at every chunk size; a middleware chain and the
 no-middleware fast path produce identical markup; a derived parser never mutates
