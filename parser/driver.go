@@ -47,6 +47,57 @@ func (d *blockDriver) AppendInline(dst []token.Inline, leaf token.Leaf) ([]token
 	return tokens, cursor
 }
 
+// WithSourcePositions installs a sidecar for this borrowed parse only.
+func (d *blockDriver) WithSourcePositions() drive.Positioned {
+	d.positions = &blockSource{bySeq: make(map[int]*positionedBlockEvent)}
+	return positionedDriver{d}
+}
+
+type positionedDriver struct{ *blockDriver }
+
+func (d positionedDriver) SetLine(start, end int) {
+	d.positions.line.start, d.positions.line.end = start, end
+}
+
+func (d positionedDriver) AppendInline(dst []token.Inline, leaf token.Leaf) ([]token.Inline, drive.Cursor) {
+	p := d.positions
+	seq := p.leafSeq[p.inlineHead]
+	p.inlineHead++
+	if p.inlineHead == len(p.leafSeq) {
+		p.leafSeq = p.leafSeq[:0]
+		p.inlineHead = 0
+	}
+	if leaf.Literal || leaf.Content == "" {
+		return nil, nil
+	}
+	switch leaf.Node {
+	case token.Heading, token.Paragraph, token.CustomLeaf:
+	default:
+		return nil, nil
+	}
+	info := p.bySeq[seq]
+	tokens, cursor := d.rules.inline.startPositioned(dst, leaf.Content, leaf.Context, &d.references, d.document, &info.source.Inline)
+	if cursor == nil {
+		return tokens, nil
+	}
+	return tokens, cursor
+}
+
+func (d positionedDriver) TakeSource(event token.BlockEvent) *drive.BlockSource {
+	info := d.positions.bySeq[event.Seq]
+	delete(d.positions.bySeq, event.Seq)
+	if event.Type == token.LeafBlock {
+		if event.Leaf.Literal {
+			info.source.Inline = []drive.Range{info.content.source(drive.Range{End: len(event.Leaf.Content)})}
+		} else {
+			for i, r := range info.source.Inline {
+				info.source.Inline[i] = info.content.source(r)
+			}
+		}
+	}
+	return info.source
+}
+
 // CloneFor implements drive.Cursor; the Block is always a blockDriver.
 func (c *inlineCursor) CloneFor(b drive.Block) drive.Cursor {
 	var block *BlockState

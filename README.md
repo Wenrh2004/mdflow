@@ -330,6 +330,26 @@ other, including one your own capability defines.
 Materialise a sequence with the standard library's `slices.Collect`; `iterx`
 does not duplicate it.
 
+Use `p.EventsWithPositions(src)` for half-open byte ranges into the original
+input. For chunked input, use the concatenated source. `mdflow.LineCol(src,
+offset)` converts an offset to a 1-based line and byte column. The default
+render path does no position tracking.
+
+```go
+for e := range p.EventsWithPositions(src) {
+    written := src[e.Source.Start:e.Source.End]
+    // Use written for a highlight or citation.
+    _ = written
+}
+```
+
+Block ranges include their markers. Inner text starts after container
+prefixes and indentation, and paired inline events cover their opening and
+closing syntax separately. Text can differ from the slice after escape or
+entity decoding and code whitespace normalisation. Link and image destinations
+and titles have no separate events. Middleware that rebuilds an `Event` must
+copy `Source` to preserve the range.
+
 Prebuilt folds: `Text(src)` (markup-stripped plain text) and `Headings(src)`
 (the outline), each in a single pass with no rendering.
 

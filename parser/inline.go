@@ -96,6 +96,15 @@ func (p *InlineRules) startContext(
 		return append(dst[:0], token.Inline{Node: token.Text, Text: src}), nil, 0
 	}
 
+	s := p.acquireInlineState(src, context, refs, document)
+	if !runInlineState(s) {
+		return nil, &inlineCursor{state: s}, s.work
+	}
+	out, work := finishInlineState(s, dst)
+	return out, nil, work
+}
+
+func (p *InlineRules) acquireInlineState(src string, context token.InlineContext, refs *referenceResolver, document *documentState) *InlineState {
 	s, _ := p.statePool.Get().(*InlineState)
 	if s == nil {
 		s = &InlineState{parser: p}
@@ -117,12 +126,7 @@ func (p *InlineRules) startContext(
 	s.sealLocal = false
 	s.pending = pendingReference{}
 	s.resetMemos()
-
-	if !runInlineState(s) {
-		return nil, &inlineCursor{state: s}, s.work
-	}
-	out, work := finishInlineState(s, dst)
-	return out, nil, work
+	return s
 }
 
 func runInlineState(s *InlineState) bool {
@@ -168,6 +172,9 @@ func finishInlineState(s *InlineState, dst []token.Inline) ([]token.Inline, int)
 	for _, pp := range s.parser.post {
 		s.work += pp.process(s)
 	}
+	if p := s.positions; p != nil {
+		p.flatten(s)
+	}
 	out := flattenItems(s, dst)
 	work := s.work
 	// Safe to recycle: `out`'s tokens and their strings do not alias s.items or
@@ -183,6 +190,7 @@ func releaseInlineState(s *InlineState) {
 	s.context = 0
 	s.refs = nil
 	s.document = nil
+	s.positions = nil
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -208,7 +216,11 @@ func (c *inlineCursor) Resume() (tokens []token.Inline, complete bool) {
 	if c == nil || c.state == nil {
 		return nil, true
 	}
-	if !runInlineState(c.state) {
+	if c.state.positions != nil {
+		if !runPositionedInline(c.state) {
+			return nil, false
+		}
+	} else if !runInlineState(c.state) {
 		return nil, false
 	}
 	tokens, _ = finishInlineState(c.state, nil)
@@ -334,6 +346,7 @@ type InlineState struct {
 	memos             []inlineMemoSlot
 	refs              *referenceResolver
 	document          *documentState
+	positions         *inlineSource
 	pending           pendingReference
 	waiting           bool
 	// sealLocal forces an unresolved reference in this one parse to fall back to
@@ -446,7 +459,12 @@ func (s *InlineState) EmitAll(toks []token.Inline) {
 }
 
 // Parse recursively parses a substring with the same rule set.
-func (s *InlineState) Parse(sub string) []token.Inline { return s.parser.Parse(sub) }
+func (s *InlineState) Parse(sub string) []token.Inline {
+	if p := s.positions; p != nil {
+		return s.parsePositionedSub(sub)
+	}
+	return s.parser.Parse(sub)
+}
 
 func (s *InlineState) flush() {
 	if len(s.text) > 0 {
@@ -459,8 +477,11 @@ func (s *InlineState) flush() {
 			text = string(s.text)
 		}
 		s.appendItem(inlineItem{tok: token.Inline{Node: token.Text, Text: text}})
-		s.text = s.text[:0]
 	}
+	if p := s.positions; p != nil {
+		p.flush(s, len(s.items)-1)
+	}
+	s.text = s.text[:0]
 	s.textFrom = -1
 }
 

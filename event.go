@@ -50,6 +50,10 @@ type Event struct {
 	Type EventType
 	Node token.Node // for EnterEvent/LeaveEvent: which node
 
+	// Source is the original byte range set by [Parser.EventsWithPositions].
+	// [Parser.Events] leaves it zero.
+	Source Range
+
 	Text string // Text/Code content
 	// Content is the leaf's raw source on a non-literal leaf Enter. It is a
 	// record of what was parsed, not what will render: the inline events that

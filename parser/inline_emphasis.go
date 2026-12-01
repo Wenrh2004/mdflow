@@ -113,8 +113,11 @@ func processEmphasis(s *InlineState, stackBottom int) int {
 			node = token.Strong
 		}
 
-		s.insertAfter(opener.item, token.Inline{Node: node})
-		s.insertBefore(closer.item, token.Inline{Node: node, Close: true})
+		open := s.insertAfter(opener.item, token.Inline{Node: node})
+		closeItem := s.insertBefore(closer.item, token.Inline{Node: node, Close: true})
+		if p := s.positions; p != nil {
+			p.pair(opener.item, closer.item, open, closeItem, use)
+		}
 		opener.count -= use
 		closer.count -= use
 		s.items[opener.item].delimiterLen = opener.count

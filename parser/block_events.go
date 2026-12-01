@@ -16,6 +16,9 @@ import (
 func (s *BlockState) Emit(ev token.BlockEvent) { s.emit(ev) }
 
 func (s *BlockState) emit(ev token.BlockEvent) {
+	if p := s.positions; p != nil {
+		p.record(s.seq+len(s.held), ev)
+	}
 	if s.holdingLists || s.holdingQuote {
 		s.held = append(s.held, ev)
 		return
@@ -53,6 +56,9 @@ func (s *BlockState) pushContainer(c container) {
 			}
 		}
 	}
+	if p := s.positions; p != nil {
+		p.push(c.fallback)
+	}
 	s.emit(token.BlockEvent{Type: token.OpenBlock, Container: c.node, Tag: c.tag, Ordered: c.ordered, Start: c.start})
 	s.stack = append(s.stack, c)
 }
@@ -66,9 +72,21 @@ func (s *BlockState) closeContainersFrom(idx int) {
 		s.stack[len(s.stack)-1] = container{}
 		s.stack = s.stack[:len(s.stack)-1]
 		ev := token.BlockEvent{Type: token.CloseBlock, Container: c.node, Tag: c.tag, Ordered: c.ordered, Start: c.start}
+		if p := s.positions; p != nil {
+			p.pop()
+		}
 		if c.quoted && !c.hasChild {
 			s.held[c.openEvent] = token.BlockEvent{Type: token.OpenBlock, Container: token.Blockquote}
+			if p := s.positions; p != nil {
+				p.finalising = p.next
+				content := p.bySeq[s.seq+c.openEvent].content
+				p.next = newPositionedBlockEvent(content.anchor, p.finalising.source.End, content)
+			}
 			s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: token.Leaf{Node: token.Paragraph, Content: c.fallback}})
+			if p := s.positions; p != nil {
+				p.next = p.finalising
+				p.finalising = nil
+			}
 			s.emit(token.BlockEvent{Type: token.CloseBlock, Container: token.Blockquote})
 			s.holdingQuote = false
 			s.releaseHeld()
@@ -186,19 +204,32 @@ func (s *BlockState) closeLeaf() {
 	s.leaf = nil
 	if fn := s.rules.finalisers[lf.tag]; fn != nil {
 		lines := lf.lines
+		if p := s.positions; p != nil {
+			p.beginFinalise()
+		}
 		fn(s, lines, lf.scratch)
+		if p := s.positions; p != nil {
+			p.endFinalise()
+		}
 		if s.leaf == nil {
 			s.releaseLeafSlot(lines)
 		}
 		return
 	}
 	leaf := s.buildLeaf(lf)
+	length := len(leaf.Content)
 	if leaf.Node == token.Paragraph {
 		leaf.Content = s.stripReferenceDefinitions(leaf.Content)
 		if leaf.Content == "" {
+			if p := s.positions; p != nil {
+				p.extendContainer(p.leafEnd)
+			}
 			s.releaseLeafSlot(lf.lines)
 			return
 		}
+	}
+	if p := s.positions; p != nil {
+		p.next = p.closedLeaf(leaf, length-len(leaf.Content), lf.pendingBlank)
 	}
 	s.releaseLeafSlot(lf.lines)
 	s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: leaf})
