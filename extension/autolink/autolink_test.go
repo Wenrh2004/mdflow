@@ -125,6 +125,53 @@ func TestAutolinkSpecRestrictions(t *testing.T) {
 	}
 }
 
+func TestEmailAutolinkLiteralsAndLinkLabels(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(autolink.Autolink))
+	const (
+		explicit = `[foo@bar.baz](https://example.com)`
+		link     = `<a href="https://example.com">foo@bar.baz</a>`
+		mailto   = `<a href="mailto:foo@bar.baz">foo@bar.baz</a>`
+	)
+	cases := []struct {
+		name, in, body string
+	}{
+		{"explicit", explicit, link},
+		{"explicit with phrase", `[contact me at foo@bar.baz](https://example.com)`, `<a href="https://example.com">contact me at foo@bar.baz</a>`},
+		{"relative destination", `[foo@bar.baz](url)`, `<a href="url">foo@bar.baz</a>`},
+		{"emphasised label", `[*foo@bar.baz*](https://example.com)`, `<a href="https://example.com"><em>foo@bar.baz</em></a>`},
+		{"full reference", "[foo@bar.baz][x]\n\n[x]: https://example.com", link},
+		{"full reference with phrase", "[see foo@bar.baz][x]\n\n[x]: https://example.com", `<a href="https://example.com">see foo@bar.baz</a>`},
+		{"defined shortcut", "[foo@bar.baz]: https://example.com\n\n[foo@bar.baz]", link},
+		{"defined collapsed reference", "[foo@bar.baz][]\n\n[foo@bar.baz]: https://example.com", link},
+		{"undefined full reference", `[foo@bar.baz][x]`, `[foo@bar.baz][x]`},
+		{"undefined shortcut", `[foo@bar.baz]`, `[foo@bar.baz]`},
+		{"undefined shortcut with phrase", `[see foo@bar.baz]`, `[see foo@bar.baz]`},
+		{"undefined shortcut followed by text", `[foo@bar.baz] hello`, `[foo@bar.baz] hello`},
+		{"undefined collapsed reference", `[foo@bar.baz][]`, `[foo@bar.baz][]`},
+		{"unclosed label", `[not closed foo@bar.baz`, `[not closed foo@bar.baz`},
+		{"nested explicit link", `[outer ` + explicit + `]`, `[outer ` + link + `]`},
+		{"email after nested explicit link", `[outer ` + explicit + ` also a@b.c]`, `[outer ` + link + ` also a@b.c]`},
+		{"after closing bracket without space", `]foo@bar.baz`, `]foo@bar.baz`},
+		{"after closed label with space", `[x] foo@bar.baz`, `[x] ` + mailto},
+		{"bare email", `foo@bar.baz`, mailto},
+		{"email between punctuation", `Contact: foo@bar.baz.`, `Contact: ` + mailto + `.`},
+		{"image", `![foo@bar.baz](https://example.com)`, `<img src="https://example.com" alt="foo@bar.baz" />`},
+		{"image with phrase", `![contact me at foo@bar.baz](https://example.com)`, `<img src="https://example.com" alt="contact me at foo@bar.baz" />`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, want := p.HTML(tc.in), "<p>"+tc.body+"</p>\n"; got != want {
+				t.Errorf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, want)
+			}
+		})
+	}
+	t.Run("default CommonMark", func(t *testing.T) {
+		if got, want := mdflow.New().HTML(explicit), "<p>"+link+"</p>\n"; got != want {
+			t.Errorf("HTML(%q)\n got: %q\nwant: %q", explicit, got, want)
+		}
+	})
+}
+
 func TestEmailScanStaysLinear(t *testing.T) {
 	rules := parser.New()
 	autolink.Syntax(rules)

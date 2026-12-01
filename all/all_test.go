@@ -148,6 +148,29 @@ func TestAllRendersEveryFlavour(t *testing.T) {
 	}
 }
 
+func TestAlertContainerBoundaries(t *testing.T) {
+	const alertBody = "<div class=\"markdown-alert markdown-alert-note\">\n" +
+		"<p class=\"markdown-alert-title\">Note</p>\n<p>body</p>\n</div>\n"
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"indented marker", ">     [!NOTE]\n> body\n", "<blockquote>\n<pre><code>[!NOTE]\n</code></pre>\n<p>body</p>\n</blockquote>\n"},
+		{"blank before outside", "> [!NOTE]\n>\noutside\n", "<blockquote>\n<p>[!NOTE]</p>\n</blockquote>\n<p>outside</p>\n"},
+		{"valid alert", "> [!NOTE]\n> body\n", alertBody},
+		{"outside after alert", "> [!NOTE]\n> body\n>\noutside\n", alertBody + "<p>outside</p>\n"},
+	}
+	p := all.New()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.src); got != tc.want {
+				t.Errorf("HTML(%q) = %q, want %q", tc.src, got, tc.want)
+			}
+		})
+	}
+}
+
 // The builder path must agree with all.New call for call over the full syntax.
 func TestBuilderMatchesAllNew(t *testing.T) {
 	src := "# t\n\n~~x~~ and $y$ and #tag\n\n| a |\n| - |\n| 1 |\n"
@@ -167,6 +190,47 @@ func TestFootnoteProfile(t *testing.T) {
 	}
 }
 
+func TestFootnoteProfileRegressions(t *testing.T) {
+	p := all.New()
+	for _, tc := range []struct{ name, src, want string }{
+		{"suffix collision", "A[^x] B[^x] C[^x-2]\n\n[^x]: first\n[^x-2]: second\n", `<p>A<sup><a href="#user-content-fn-x" id="user-content-fnref-x" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> B<sup><a href="#user-content-fn-x" id="user-content-fnref-x-2" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> C<sup><a href="#user-content-fn-x-2-2" id="user-content-fnref-x-2-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<section data-footnotes="" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>
+<ol>
+<li id="user-content-fn-x">
+<p>first <a href="#user-content-fnref-x" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a> <a href="#user-content-fnref-x-2" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩<sup>2</sup></a></p>
+</li>
+<li id="user-content-fn-x-2-2">
+<p>second <a href="#user-content-fnref-x-2-2" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+</ol>
+</section>
+`},
+		{"percent collision", "[^é] [^%C3%A9]\n\n[^é]: first\n[^%C3%A9]: second\n", `<p><sup><a href="#user-content-fn-%C3%A9" id="user-content-fnref-%C3%A9" data-footnote-ref="" aria-describedby="footnote-label">1</a></sup> <sup><a href="#user-content-fn-%C3%A9-2" id="user-content-fnref-%C3%A9-2" data-footnote-ref="" aria-describedby="footnote-label">2</a></sup></p>
+<section data-footnotes="" class="footnotes"><h2 id="footnote-label" class="sr-only">Footnotes</h2>
+<ol>
+<li id="user-content-fn-%C3%A9">
+<p>first <a href="#user-content-fnref-%C3%A9" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+<li id="user-content-fn-%C3%A9-2">
+<p>second <a href="#user-content-fnref-%C3%A9-2" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩</a></p>
+</li>
+</ol>
+</section>
+`},
+		{"link label", "[read [^n]](/page)\n\n[^n]: note\n", "<p><a href=\"/page\">read [^n]</a></p>\n"},
+		{"image alt", "![alt [^n]](/img.png)\n\n[^n]: note\n", "<p><img src=\"/img.png\" alt=\"alt [^n]\" /></p>\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.src); got != tc.want {
+				t.Errorf("all.New().HTML() = %q\nwant %q", got, tc.want)
+			}
+			if got := stream(p, tc.src, 1); got != tc.want {
+				t.Errorf("all.New() stream = %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // GFM enables its own capabilities. GitHub alerts, footnotes and Memos syntax are
 // available through all.New.
 func TestGFMBundleIsSubset(t *testing.T) {
@@ -182,4 +246,20 @@ func TestGFMBundleIsSubset(t *testing.T) {
 	if got, want := p.HTML("> [!NOTE]\n> body\n"), "<blockquote>\n<p>[!NOTE]\nbody</p>\n</blockquote>\n"; got != want {
 		t.Errorf("expected ordinary blockquote in GFM: got %q want %q", got, want)
 	}
+}
+
+// stream is a copy of the helper in fuzz_test.go (package all). The
+// ClusterFuzzLite native builder requires that fuzzer to stay in-package, so
+// these external tests cannot call it.
+func stream(p *mdflow.Parser, src string, chunk int, opts ...mdflow.StreamOption) string {
+	var b strings.Builder
+	s := p.Stream(opts...)
+	for len(src) > 0 {
+		n := min(chunk, len(src))
+		b.WriteString(s.Feed(src[:n]))
+		_ = s.Provisional()
+		src = src[n:]
+	}
+	b.WriteString(s.Finish())
+	return b.String()
 }

@@ -24,9 +24,9 @@ func (s *BlockState) AtDocumentLevel() bool { return len(s.stack) == 0 }
 // PushQuotedContainer closes the current leaf and opens a tagged custom
 // container that continues with blockquote prefixes. Its open event is held
 // until a direct child starts. If it closes first, it emits a blockquote with
-// fallback as its only paragraph. When this is the first unmatched container
-// and has no child, a nonblank line that cannot interrupt a paragraph can
-// start its body without a blockquote prefix.
+// fallback as its only paragraph. While this is the first unmatched container
+// and has no child or intervening quoted blank, a nonblank line that cannot
+// interrupt a paragraph can start its body without a blockquote prefix.
 func (s *BlockState) PushQuotedContainer(tag token.Tag, fallback string) {
 	s.closeLeaf()
 	s.pushContainer(container{node: token.CustomContainer, tag: tag, quoted: true, fallback: fallback})

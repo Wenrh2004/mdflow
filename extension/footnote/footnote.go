@@ -76,7 +76,7 @@ func (f *failedScan) CloneInlineMemo() parser.InlineMemo {
 func (referenceRule) Match(s *parser.InlineState) bool {
 	pos := s.Pos()
 	src := s.Src()[pos:]
-	if !strings.HasPrefix(src, "[^") || s.AtImageOpener() {
+	if !strings.HasPrefix(src, "[^") || s.AtImageOpener() || s.IsInLinkLabel() {
 		return false
 	}
 	if failed, _ := s.Memo(referenceTag, nil).(*failedScan); failed != nil && pos < failed.end {
@@ -97,8 +97,9 @@ func (referenceRule) Match(s *parser.InlineState) bool {
 		usage := s.DocumentMemo(usageTag, newUsage).(*usage)
 		if !usage.frozen {
 			note := usage.record(key, label)
+			id := note.refs[0]
 			s.Emit(token.Inline{Node: token.Custom, Tag: referenceTag,
-				Text: strconv.Itoa(note.number), Dest: note.id, Title: referenceSuffix(note.count)})
+				Text: strconv.Itoa(note.number), Dest: id, Title: strings.TrimPrefix(note.refs[len(note.refs)-1], id)})
 			s.Advance(end)
 			return true
 		}
@@ -188,32 +189,60 @@ func finishDefinition(s *parser.BlockState, lines []string, key string) {
 }
 
 type call struct {
-	id     string
+	refs   []string
 	number int
-	count  int
 }
 
 type usage struct {
 	order  []string
 	calls  map[string]call
+	ids    map[string]int // claimed reference IDs and their next disambiguating suffix
 	frozen bool
 }
 
-func newUsage() parser.DocumentMemo { return &usage{calls: make(map[string]call)} }
+func newUsage() parser.DocumentMemo {
+	return &usage{calls: make(map[string]call), ids: make(map[string]int)}
+}
 
 func (u *usage) CloneDocumentMemo() parser.DocumentMemo {
-	return &usage{order: slices.Clone(u.order), calls: maps.Clone(u.calls), frozen: u.frozen}
+	calls := maps.Clone(u.calls)
+	for key, note := range calls {
+		note.refs = slices.Clone(note.refs)
+		calls[key] = note
+	}
+	return &usage{order: slices.Clone(u.order), calls: calls, ids: maps.Clone(u.ids), frozen: u.frozen}
 }
 
 func (u *usage) record(key, label string) call {
 	note, ok := u.calls[key]
-	if !ok {
+	var preferred string
+	if ok {
+		preferred = note.refs[0] + referenceSuffix(len(note.refs)+1)
+	} else {
 		u.order = append(u.order, strings.Clone(key))
-		note = call{id: labelID(label), number: len(u.order)}
+		note.number = len(u.order)
+		preferred = labelID(label)
 	}
-	note.count++
+	note.refs = append(note.refs, u.claimID(preferred))
 	u.calls[key] = note
 	return note
+}
+
+// First calls and repeats share an ID namespace. Keep the first claim and
+// append a numeric suffix to later collisions, including URI-escaped aliases.
+func (u *usage) claimID(preferred string) string {
+	if next := u.ids[preferred]; next != 0 {
+		for ; ; next++ {
+			id := preferred + referenceSuffix(next)
+			if u.ids[id] == 0 {
+				u.ids[preferred] = next + 1
+				u.ids[id] = 2
+				return id
+			}
+		}
+	}
+	u.ids[preferred] = 2
+	return preferred
 }
 
 func closeDocument(s *parser.BlockState) {
@@ -231,7 +260,7 @@ func closeDocument(s *parser.BlockState) {
 		note := u.calls[key]
 		body, _ := s.Lookup(kind, key)
 		s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: itemTag,
-			Leaf: token.Leaf{Info: note.id}})
+			Leaf: token.Leaf{Info: note.refs[0]}})
 		events := s.ParseFragment(body.(string))
 		last := token.Leaf{}
 		if n := len(events); n > 0 && events[n-1].Type == token.LeafBlock && events[n-1].Leaf.Node == token.Paragraph {
@@ -241,7 +270,8 @@ func closeDocument(s *parser.BlockState) {
 		for _, event := range events {
 			s.Emit(event)
 		}
-		last.Node, last.Tag, last.Info, last.Level = token.CustomLeaf, backrefsTag, note.id, note.count
+		// labelID escapes spaces, so Info can carry the exact backlink targets.
+		last.Node, last.Tag, last.Info = token.CustomLeaf, backrefsTag, strings.Join(note.refs, " ")
 		s.EmitLeaf(last)
 		s.Emit(token.BlockEvent{Type: token.CloseBlock, Container: token.CustomContainer, Tag: itemTag})
 	}
@@ -317,14 +347,14 @@ func renderBackrefs(w renderer.Writer, leaf token.Leaf, inlines []token.Inline, 
 		r.RenderInlines(w, inlines)
 		w.WriteByte(' ')
 	}
-	id := html.EscapeString(leaf.Info)
-	for i := 1; i <= leaf.Level; i++ {
+	i := 0
+	for id := range strings.SplitSeq(leaf.Info, " ") {
+		i++
 		if i > 1 {
 			w.WriteByte(' ')
 		}
 		w.WriteString(`<a href="#user-content-fnref-`)
-		w.WriteString(id)
-		w.WriteString(referenceSuffix(i))
+		w.WriteString(html.EscapeString(id))
 		w.WriteString(`" data-footnote-backref="" class="data-footnote-backref" aria-label="Back to content">↩`)
 		if i > 1 {
 			w.WriteString("<sup>")

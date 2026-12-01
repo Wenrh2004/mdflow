@@ -384,6 +384,10 @@ func (s *InlineState) Pos() int { return s.pos }
 // AtImageOpener reports whether Pos is at the '[' of an active image opener.
 func (s *InlineState) AtImageOpener() bool { return s.imageBangAt == s.pos }
 
+// IsInLinkLabel reports whether a link or image opener is on the bracket stack,
+// including inactive link openers.
+func (s *InlineState) IsInLinkLabel() bool { return s.bracketTop != noInlineIndex }
+
 // Context reports structural facts supplied by the block phase for this leaf.
 // It is empty for standalone fragment parsing and recursive extension parses.
 func (s *InlineState) Context() token.InlineContext { return s.context }

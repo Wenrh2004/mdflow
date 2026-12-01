@@ -29,6 +29,16 @@ func TestCommonMarkLazyParagraphContinuation(t *testing.T) {
 			html:     "<blockquote>\n<p>bar\nbaz\nfoo</p>\n</blockquote>\n",
 		},
 		{
+			name:     "alert marker text starts an ordinary paragraph",
+			markdown: "> [!NOTE]\n> body\ncontinued\n",
+			html:     "<blockquote>\n<p>[!NOTE]\nbody\ncontinued</p>\n</blockquote>\n",
+		},
+		{
+			name:     "quoted blank ends lazy continuation after alert marker text",
+			markdown: "> [!NOTE]\n>\noutside\n",
+			html:     "<blockquote>\n<p>[!NOTE]</p>\n</blockquote>\n<p>outside</p>\n",
+		},
+		{
 			name:     "official example 250 omits all nested markers",
 			markdown: "> > > foo\nbar\n",
 			html:     "<blockquote>\n<blockquote>\n<blockquote>\n<p>foo\nbar</p>\n</blockquote>\n</blockquote>\n</blockquote>\n",
