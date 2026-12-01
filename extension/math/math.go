@@ -1,16 +1,18 @@
-// Package math implements inline `$x$` and `$$` fenced math blocks as an mdflow
-// extension.
+// Package math implements opt-in Pandoc dollar math and backslash-delimited
+// math for mdflow. The single-line forms are `$x$` and `\(x\)`. The display
+// forms `$$x$$` and `\[x\]` may span lines within a paragraph. A line on its
+// own containing only `$$` opens a fenced literal leaf.
 //
-// Both halves are verbatim: an inline math span holds literal content like a
-// code span, and a math block is a literal leaf that closes on its terminating
-// `$$`, so the parser inline-parses neither. The block rule uses the literal
-// seam ([parser.BlockState.StartLiteral]) rather than a finaliser, which is the
-// same shape a fenced code block uses.
+// All forms carry literal content. The HTML renderer escapes the content and
+// emits it as code, with a `<pre>` wrapper for the fenced form. It does not
+// evaluate TeX.
 package math
 
 import (
 	"html"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension"
@@ -19,14 +21,14 @@ import (
 	"github.com/Wenrh2004/mdflow/token"
 )
 
-// mathTag is inline (atomic: a single token, no closing counterpart);
-// mathBlockTag is a literal leaf block. Both are allocated by name.
+// Math spans are atomic. Fenced math is a literal leaf block.
 var (
-	mathTag      = token.NewAtomicTag("github.com/Wenrh2004/mdflow/extension/math.math")
-	mathBlockTag = token.NewTag("github.com/Wenrh2004/mdflow/extension/math.math_block")
+	mathTag        = token.NewAtomicTag("github.com/Wenrh2004/mdflow/extension/math.math")
+	mathDisplayTag = token.NewAtomicTag("github.com/Wenrh2004/mdflow/extension/math.math_display")
+	mathBlockTag   = token.NewTag("github.com/Wenrh2004/mdflow/extension/math.math_block")
 )
 
-// Math is the math capability: inline `$x$` and `$$` blocks with their HTML.
+// Math enables dollar and backslash math syntax and its HTML renderers.
 var Math = extension.Capability{
 	Name:   "math",
 	Syntax: Syntax,
@@ -37,38 +39,160 @@ var Math = extension.Capability{
 func Syntax(p *parser.RuleSet) {
 	p.AddLeafRule(mathBlockRule{})
 	p.AddContinuation(continueMathBlock)
-	p.AddInlineRule(mathRule{})
+	p.AddInlineRule(dollarMathRule{})
+	// Try the backslash openers before the core escape and hard break rules.
+	p.PrependInlineRule(backslashMathRule{})
 }
 
-// IsMath reports whether e is inline math or a math block.
+// IsMath reports whether e is an inline math span, a display math span or a
+// fenced math block.
 func IsMath(e mdflow.Event) bool {
-	return (e.Node == token.Custom && e.Tag == mathTag) ||
+	return (e.Node == token.Custom && (e.Tag == mathTag || e.Tag == mathDisplayTag)) ||
 		(e.Node == token.CustomLeaf && e.Tag == mathBlockTag)
 }
 
-// ---- inline: $x$ ----
+// ---- inline math spans ----
 
-// mathRule handles `$x$`. Content is literal, like a code span.
-type mathRule struct{}
+type mathDelimiter int
 
-func (mathRule) Name() string     { return "math" }
-func (mathRule) Triggers() []byte { return []byte{'$'} }
-func (mathRule) Match(s *parser.InlineState) bool {
-	src, i := s.Src(), s.Pos()
-	if i+1 >= len(src) || src[i+1] == '$' {
+const (
+	inlineDollar mathDelimiter = iota
+	displayDollar
+	parenMath
+	bracketMath
+	mathDelimiterCount
+)
+
+var mathScanTag = token.NewTag("github.com/Wenrh2004/mdflow/extension/math.math.scan")
+
+// A failed scan rules out a closer for later openers of the same kind up to
+// the line ending, blank line or end of source that stopped the scan.
+// Keeping the range per kind lets later paragraphs or lines scan independently.
+type mathScanMemo struct {
+	noClose [mathDelimiterCount]struct{ from, until int }
+	// The second byte of an unmatched display opener stays literal too.
+	dollarTail int
+}
+
+func (m *mathScanMemo) CloneInlineMemo() parser.InlineMemo {
+	clone := *m
+	return &clone
+}
+
+func scanMemo(s *parser.InlineState) *mathScanMemo {
+	return s.Memo(mathScanTag, func() parser.InlineMemo { return new(mathScanMemo) }).(*mathScanMemo)
+}
+
+type dollarMathRule struct{}
+
+func (dollarMathRule) Name() string     { return "math" }
+func (dollarMathRule) Triggers() []byte { return []byte{'$'} }
+func (dollarMathRule) Match(s *parser.InlineState) bool {
+	src, start := s.Src(), s.Pos()+1
+	if start >= len(src) {
 		return false
 	}
-	end := strings.IndexByte(src[i+1:], '$')
-	if end <= 0 {
+	memo := scanMemo(s)
+	if start-1 == memo.dollarTail && memo.dollarTail != 0 {
 		return false
 	}
-	body := src[i+1 : i+1+end]
-	if strings.IndexByte(body, '\n') >= 0 {
+	if src[start] == '$' {
+		if memo.match(s, displayDollar, "$$") {
+			return true
+		}
+		memo.dollarTail = start
 		return false
 	}
-	s.Emit(token.Inline{Node: token.Custom, Tag: mathTag, Text: body})
-	s.Advance(end + 2)
+	next, _ := utf8.DecodeRuneInString(src[start:])
+	return !isMathSpace(next) && memo.match(s, inlineDollar, "$")
+}
+
+type backslashMathRule struct{}
+
+func (backslashMathRule) Name() string     { return "math_backslash" }
+func (backslashMathRule) Triggers() []byte { return []byte{'\\'} }
+func (backslashMathRule) Match(s *parser.InlineState) bool {
+	src, start := s.Src(), s.Pos()+1
+	if start >= len(src) {
+		return false
+	}
+	switch src[start] {
+	case '(':
+		return scanMemo(s).match(s, parenMath, `\)`)
+	case '[':
+		return scanMemo(s).match(s, bracketMath, `\]`)
+	default:
+		return false
+	}
+}
+
+func (m *mathScanMemo) match(s *parser.InlineState, kind mathDelimiter, closer string) bool {
+	src, pos := s.Src(), s.Pos()
+	start := pos + len(closer)
+	miss := &m.noClose[kind]
+	if start >= miss.from && start < miss.until {
+		s.AddWork(1)
+		return false
+	}
+
+	display := kind == displayDollar || kind == bracketMath
+	end, found := scanMathClose(src, start, closer, display)
+	if !found {
+		s.AddWork(min(end+1, len(src)) - start)
+		miss.from, miss.until = start, end+1
+		return false
+	}
+
+	tag := mathTag
+	if display {
+		tag = mathDisplayTag
+	}
+	s.AddWork(end + len(closer) - start)
+	s.Emit(token.Inline{Node: token.Custom, Tag: tag, Text: src[start:end]})
+	s.Advance(end + len(closer) - pos)
 	return true
+}
+
+func scanMathClose(src string, start int, closer string, display bool) (int, bool) {
+	blank := false
+	for i := start; i < len(src); i++ {
+		switch src[i] {
+		case '\r', '\n':
+			if !display || blank {
+				return i, false
+			}
+			if src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n' {
+				i++
+			}
+			blank = true
+			continue
+		case ' ', '\t':
+			continue
+		}
+		blank = false
+
+		if strings.HasPrefix(src[i:], closer) && (closer != "$" || isDollarClose(src, i)) {
+			return i, true
+		}
+		// Consume escaped backslashes in pairs so only an unescaped backslash
+		// starts a closer or escapes a dollar.
+		if src[i] == '\\' && i+1 < len(src) && (src[i+1] == '\\' || src[i+1] == '$') {
+			i++
+		}
+	}
+	return len(src), false
+}
+
+func isDollarClose(src string, pos int) bool {
+	if pos+1 < len(src) && src[pos+1] >= '0' && src[pos+1] <= '9' {
+		return false
+	}
+	prev, _ := utf8.DecodeLastRuneInString(src[:pos])
+	return !isMathSpace(prev)
+}
+
+func isMathSpace(r rune) bool {
+	return r == '\t' || r == '\n' || r == '\f' || r == '\r' || unicode.Is(unicode.Zs, r)
 }
 
 // ---- block: $$ ----
@@ -113,11 +237,13 @@ func isMathBlockFence(line string) bool { return strings.TrimSpace(line) == "$$"
 // ---- output (HTML) ----
 
 func output(r renderer.Renderer) {
-	renderer.RegisterCustom(r, mathTag, func(w renderer.Writer, t token.Inline) {
+	renderSpan := func(w renderer.Writer, t token.Inline) {
 		w.WriteString(`<code class="language-math">`)
 		w.WriteString(html.EscapeString(t.Text))
 		w.WriteString("</code>")
-	})
+	}
+	renderer.RegisterCustom(r, mathTag, renderSpan)
+	renderer.RegisterCustom(r, mathDisplayTag, renderSpan)
 	renderer.RegisterCustomLeaf(r, mathBlockTag,
 		func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
 			w.WriteString(`<pre><code class="language-math">`)
