@@ -69,6 +69,31 @@ jobs:
           name: coverage-report
           path: coverage-report/
 
+  benchstat:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+      - name: compare benchmarks with the baseline
+        env:
+          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          status=0
+          scripts/benchstat.sh || status=$?
+          if [ -f benchstat-report/summary.md ]; then
+            cat benchstat-report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('benchstat-report/summary.md') != ''
+        with:
+          name: benchstat-report
+          path: benchstat-report/
+
   lint:
     needs: modules
     runs-on: ubuntu-latest
