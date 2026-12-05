@@ -70,6 +70,16 @@ type InlineRule interface {
 // A nil hook uses CommonMark 0.31.2 flanking.
 type EmphasisFlanking func(src string, start, length int, delimiter byte) (canOpen, canClose bool)
 
+// EmphasisPolicy selects how paired emphasis is represented in the inline stream.
+type EmphasisPolicy int
+
+const (
+	// EmphasisPolicyCommonMark0312 preserves nested strong emphasis by default.
+	EmphasisPolicyCommonMark0312 EmphasisPolicy = iota
+	// EmphasisPolicyGFM029 removes strong wrappers whose direct parent is strong.
+	EmphasisPolicyGFM029
+)
+
 // SoftBreakPolicy reports whether the soft line break at src[start:end] should
 // be kept as a SoftBreak token. The byte offsets refer to the inline source,
 // which still includes any trailing spaces and tabs trimmed from the text.
@@ -176,6 +186,7 @@ func (c *RuleSet) Clone() *RuleSet {
 			post:             append([]inlinePost(nil), c.inline.post...),
 			triggers:         c.inline.triggers,
 			emphasisFlanking: c.inline.emphasisFlanking,
+			emphasisPolicy:   c.inline.emphasisPolicy,
 			softBreakPolicy:  c.inline.softBreakPolicy,
 		},
 	}
@@ -236,6 +247,10 @@ func (c *RuleSet) PrependInlineRule(r InlineRule) {
 // SetEmphasisFlanking installs fn during construction of the rule set.
 // The hook must be safe for concurrent use once the rule set is shared.
 func (c *RuleSet) SetEmphasisFlanking(fn EmphasisFlanking) { c.inline.emphasisFlanking = fn }
+
+// SetEmphasisPolicy selects the emphasis policy during construction of the rule
+// set. Like other construction hooks, it must be called before sharing the set.
+func (c *RuleSet) SetEmphasisPolicy(policy EmphasisPolicy) { c.inline.emphasisPolicy = policy }
 
 // SetSoftBreakPolicy installs fn during construction of the rule set.
 // The hook must be safe for concurrent use once the rule set is shared.

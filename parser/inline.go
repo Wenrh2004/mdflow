@@ -29,6 +29,7 @@ type InlineRules struct {
 	post             []inlinePost
 	triggers         [256]bool
 	emphasisFlanking EmphasisFlanking
+	emphasisPolicy   EmphasisPolicy
 	softBreakPolicy  SoftBreakPolicy
 	statePool        sync.Pool
 }

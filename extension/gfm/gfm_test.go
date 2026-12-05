@@ -1,10 +1,12 @@
 package gfm_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension/gfm"
+	"github.com/Wenrh2004/mdflow/token"
 )
 
 func TestGFMIncludesTaskLists(t *testing.T) {
@@ -28,6 +30,41 @@ func TestGFMKeepsCommonMarkLazyContinuation(t *testing.T) {
 		if got := p.HTML(src); got != want {
 			t.Errorf("GFM lazy continuation for %q:\n got: %q\nwant: %q", src, got, want)
 		}
+	}
+}
+
+func TestGFMEmphasisPreservesInterveningEmphasis(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(gfm.GFM))
+	const src = "**outer *italic __inner__* tail**"
+	const want = "<p><strong>outer <em>italic <strong>inner</strong></em> tail</strong></p>\n"
+	if got := p.HTML(src); got != want {
+		t.Errorf("HTML(%q) = %q, want %q", src, got, want)
+	}
+}
+
+func TestGFMEmphasisPositions(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(gfm.GFM))
+	const src = "****foo****"
+	var ranges []mdflow.Range
+	for e := range p.EventsWithPositions(src) {
+		if e.Node == token.Strong || e.Node == token.Text {
+			ranges = append(ranges, e.Source)
+		}
+	}
+	want := []mdflow.Range{{Start: 0, End: 2}, {Start: 4, End: 7}, {Start: 9, End: 11}}
+	if !slices.Equal(ranges, want) {
+		t.Errorf("got inline ranges %+v, want %+v", ranges, want)
+	}
+}
+
+func TestGFMEmphasisProvisional(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(gfm.GFM))
+	s := p.Stream(mdflow.SpeculativeTail())
+	defer s.Finish()
+	s.Feed("****foo")
+	const want = "<p><strong>foo</strong></p>\n"
+	if got := s.Provisional(); got != want {
+		t.Errorf("provisional HTML = %q, want %q", got, want)
 	}
 }
 

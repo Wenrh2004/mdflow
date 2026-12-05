@@ -362,7 +362,12 @@ type emphasisPost struct{}
 func (emphasisPost) process(s *InlineState) int {
 	work := processEmphasis(s, noInlineIndex)
 	if s.Speculative() {
-		return work + s.completeOpenEmphasis()
+		work += s.completeOpenEmphasis()
+	} else {
+		work += s.clearDelimiters(noInlineIndex)
 	}
-	return work + s.clearDelimiters(noInlineIndex)
+	if s.parser.emphasisPolicy == EmphasisPolicyGFM029 {
+		work += s.flattenNestedStrong()
+	}
+	return work
 }

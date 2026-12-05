@@ -128,17 +128,17 @@ import (
 
 var commonmark = mdflow.New()             // complete CommonMark 0.31.2, safe HTML
 
-var commonmarkGFM = mdflow.New(           // preserve CommonMark; add GFM
+var githubFlavored = mdflow.New(          // official GFM 0.29 syntax and emphasis
     mdflow.WithExtensions(gfm.GFM),
 )
 
-var everything = all.New()                // CommonMark + GFM, GitHub alerts and footnotes, and Memos
+var everything = all.New()               // CommonMark 0.31.2 + GFM syntax, GitHub alerts and footnotes, and Memos
 
 var trusted = mdflow.New(                 // raw HTML verbatim for trusted input
     rawhtml.WithUnsafeHTML(),
 )
 
-var configured = mdflow.NewBuilder().     // configured CommonMark + GFM
+var configured = mdflow.NewBuilder().     // configured GFM 0.29
     Use(gfm.GFM).
     Renderer(html.NewRenderer()).
     With(mdflow.WithHTML5()).
@@ -148,7 +148,7 @@ var explicit = mdflow.NewWith(            // exactly the named profile
     parser.New(),                         // built-ins; intentionally HTML-blind
     html.NewRenderer(),
     rawhtml.RawHTML,                      // completes CommonMark safely
-    gfm.GFM,                              // tables + strikethrough + task lists + autolink literals
+    gfm.GFM,                              // GFM syntax and 0.29 emphasis
 )
 ```
 
@@ -603,16 +603,18 @@ inline and reference links/images, autolinks, raw HTML blocks and inlines, and
 hard/soft line breaks. Raw HTML is recognised through an extension capability
 and escaped by default.
 
-**Bundled flavours (`all.New`)** — GFM tables, strikethrough, task lists and autolink literals;
-Memos math blocks, embeds, inline math, hashtags, highlight, subscript,
-superscript, spoilers and wiki-style resources. `all.New` also enables GitHub
-alerts (`> [!NOTE]` and related types) as a separate capability outside
-`gfm.GFM` and the official GFM profile. `all.New` also enables GitHub footnotes
-(`[^label]`) as a separate capability outside `gfm.GFM` and official GFM 0.29.
-Task-list markers belong to the GFM extension and are not part of the core
-token vocabulary. The official GFM 0.29 suite runs in the GFM module. The
-known gaps are listed in
-[`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json).
+**Official GFM 0.29 (`mdflow.New(mdflow.WithExtensions(gfm.GFM))`)** — tables,
+strikethrough, task lists and autolink literals, plus GFM 0.29 emphasis. This
+policy flattens a strong span directly inside another strong span. For example,
+`****foo****` renders as `<strong>foo</strong>` under GFM 0.29 and as
+`<strong><strong>foo</strong></strong>` under CommonMark 0.31.2. Raw HTML is
+escaped by default.
+
+**Bundled flavours (`all.New`)** — CommonMark 0.31.2, including its nested
+strong spans, with the four GFM syntax extensions, GitHub alerts (`> [!NOTE]`
+and related types), GitHub footnotes (`[^label]`), and Memos math blocks,
+embeds, inline math, hashtags, highlight, subscript, superscript, spoilers and
+wiki-style resources.
 
 **Math** uses Pandoc dollar rules, so prices such as `cost $5 and $10` stay
 prose. It also recognises `\(…\)` and `\[…\]`. Enable it with `math.Math`,
@@ -706,12 +708,11 @@ The isolated `cmark-gfm` CI job compares normalised HTML for the official
 CommonMark 0.31.2 and GFM 0.29 suites against the pinned `cmark-gfm` CLI.
 The build-tagged bench tests invoke the CLI as a subprocess and are excluded
 from ordinary `go test` runs. The comparison adds no published-module or cgo
-dependency. The official GFM comparison follows the official runner's
-per-example extensions; the nine documented GFM 0.29 emphasis differences
-are recorded in `bench/testdata/` and do not fail the job. A small number of
-CommonMark 0.31.2 versus 0.29 differences are recorded the same way. Run
-`make cmark-gfm-compare` locally with CMake and a C compiler to generate
-`cmark-gfm-report/`.
+dependency. The GFM comparison follows the official runner's per-example
+extensions and matches cmark-gfm on all 670 enabled examples. The CommonMark
+comparison records differences between CommonMark 0.31.2 and cmark-gfm 0.29
+in `bench/testdata/`. Run `make cmark-gfm-compare` locally with CMake and a C
+compiler to generate `cmark-gfm-report/`.
 
 ClusterFuzzLite configuration lives in [`.clusterfuzzlite/`](.clusterfuzzlite/)
 and the `cflite_*` GitHub Actions workflows. The nightly batch run includes the
@@ -728,15 +729,15 @@ Before committing, run the `verify` skill in `.claude/skills/verify/`. The
 review contract is `REVIEW.md`, read from `master`.
 
 `TestCommonMarkConformance` pins CommonMark 0.31.2 at 652/652. The GFM module
-runs the official GFM 0.29 suite (`TestGFMConformance`); known gaps are listed
-in [`extension/gfm/testdata/expected-failures.json`](extension/gfm/testdata/expected-failures.json)
-and fail the test if they go stale or a new miss appears.
+pins official GFM 0.29 at 670/670 enabled examples with `TestGFMConformance`.
+The pinned spec marks two additional examples disabled.
 
 The `bench` module compares mdflow's normalised HTML against goldmark for the
-CommonMark and official GFM profiles (`TestGoldmarkCommonMarkDifferential` and
-`TestGoldmarkGFMDifferential`) and exposes `FuzzGoldmarkCommonMark` and
-`FuzzGoldmarkGFM`. The comparison canonicalises known goldmark HTML-dialect
-quirks. Remaining disagreements must be listed with a reason in
+CommonMark 0.31.2 profile and that profile with the four GFM syntax extensions
+(`TestGoldmarkCommonMarkDifferential` and `TestGoldmarkGFMDifferential`). It also
+exposes `FuzzGoldmarkCommonMark` and `FuzzGoldmarkGFM`. The comparison
+canonicalises known goldmark HTML-dialect quirks. Remaining disagreements
+must be listed with a reason in
 [`bench/testdata/goldmark-approved-diffs.json`](bench/testdata/goldmark-approved-diffs.json)
 or [`bench/testdata/goldmark-gfm-approved-diffs.json`](bench/testdata/goldmark-gfm-approved-diffs.json).
 

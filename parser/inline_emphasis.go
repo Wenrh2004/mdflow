@@ -153,6 +153,45 @@ func (s *InlineState) pairEmphasis(opener, closer *delimiter) {
 	s.items[closer.item].delimiterLen = closer.count
 }
 
+// flattenNestedStrong applies the GFM 0.29 direct-parent rule after pairing
+// has consumed the delimiters, including any virtual closers. A strong open or
+// close whose immediate parent is also strong is removed from the item list.
+// Suppressed opens are still pushed so their matching closes see the same
+// parent and are removed too; walking once keeps deeply nested runs linear.
+// Removed items and their ranges are skipped by token and source-position
+// flattening.
+func (s *InlineState) flattenNestedStrong() int {
+	var parents [16]token.Node
+	stack := parents[:0]
+	work := 0
+	for index := s.head; index != noInlineIndex; index = s.items[index].next {
+		work++
+		tok := s.items[index].tok
+		switch tok.Node {
+		case token.Emph, token.Strong, token.Link, token.Image:
+		case token.Custom:
+			if tok.Tag.IsAtomic() {
+				continue
+			}
+		default:
+			continue
+		}
+		if tok.Close {
+			if len(stack) == 0 || stack[len(stack)-1] != tok.Node {
+				continue
+			}
+			stack = stack[:len(stack)-1]
+		}
+		if tok.Node == token.Strong && len(stack) > 0 && stack[len(stack)-1] == token.Strong {
+			s.removeItem(index)
+		}
+		if !tok.Close {
+			stack = append(stack, tok.Node)
+		}
+	}
+	return work
+}
+
 func (s *InlineState) clearDelimiters(stackBottom int) int {
 	// Delimiters in a completed link's text must not match delimiters outside
 	// that link. Their marker items remain literal; only stack metadata goes.

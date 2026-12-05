@@ -51,6 +51,36 @@ func TestInlineHooks(t *testing.T) {
 	}
 }
 
+func TestEmphasisPolicy(t *testing.T) {
+	standard := parser.New()
+	custom := standard.Clone()
+	custom.SetEmphasisPolicy(parser.EmphasisPolicyGFM029)
+	reset := custom.Clone()
+	reset.SetEmphasisPolicy(parser.EmphasisPolicyCommonMark0312)
+
+	open := token.Inline{Node: token.Strong}
+	closeStrong := token.Inline{Node: token.Strong, Close: true}
+	text := token.Inline{Node: token.Text, Text: "foo"}
+	nested := []token.Inline{open, open, text, closeStrong, closeStrong}
+	flat := []token.Inline{open, text, closeStrong}
+	for _, tc := range []struct {
+		name  string
+		rules *parser.RuleSet
+		want  []token.Inline
+	}{
+		{"default", standard, nested},
+		{"custom", custom, flat},
+		{"copied", custom.Clone(), flat},
+		{"reset", reset, nested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.rules.Inline().Parse("****foo****"); !slices.Equal(got, tc.want) {
+				t.Errorf("got tokens %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSoftBreakPolicySkipsHardBreak(t *testing.T) {
 	rules := parser.New()
 	rules.SetSoftBreakPolicy(func(string, int, int) bool {
