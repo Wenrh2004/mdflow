@@ -46,7 +46,7 @@ A suppressed break has no event and introduces no space in HTML, plain text or
 image alt text. `EventsWithPositions` retains the byte ranges of the text on
 either side, and the enclosing block range still covers the line ending.
 
-The default profile passes all 652 CommonMark 0.31.2 examples. The same suite
-passes with `cjk.Friendly` enabled. The official GitHub Flavored Markdown
-profile still passes 661 of 670 cases, with nine documented emphasis
-differences. GFM 0.29 emphasis compatibility is outside this extension's scope.
+All 652 CommonMark 0.31.2 examples pass with the default profile and with
+`cjk.Friendly` enabled. This extension covers CJK emphasis and soft line breaks.
+The GFM profile passes all 670 enabled examples in the official GFM 0.29 suite.
+[GFM conformance results](../gfm/testdata/README.md)

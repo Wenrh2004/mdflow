@@ -51,6 +51,58 @@ func TestInlineHooks(t *testing.T) {
 	}
 }
 
+func TestEmphasisPolicy(t *testing.T) {
+	standard := parser.New()
+	custom := standard.Clone()
+	custom.SetEmphasisPolicy(parser.EmphasisPolicyGFM029)
+	reset := custom.Clone()
+	reset.SetEmphasisPolicy(parser.EmphasisPolicyCommonMark0312)
+
+	open := token.Inline{Node: token.Strong}
+	closeStrong := token.Inline{Node: token.Strong, Close: true}
+	text := token.Inline{Node: token.Text, Text: "foo"}
+	nested := []token.Inline{open, open, text, closeStrong, closeStrong}
+	flat := []token.Inline{open, text, closeStrong}
+	for _, tc := range []struct {
+		name  string
+		rules *parser.RuleSet
+		want  []token.Inline
+	}{
+		{"default", standard, nested},
+		{"custom", custom, flat},
+		{"copied", custom.Clone(), flat},
+		{"reset", reset, nested},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.rules.Inline().Parse("****foo****"); !slices.Equal(got, tc.want) {
+				t.Errorf("got tokens %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestEmphasisFlankingHookOverridesGFMPolicy(t *testing.T) {
+	const src = "*£*bravo."
+	rules := parser.New()
+	rules.SetEmphasisFlanking(func(string, int, int, byte) (bool, bool) {
+		return false, false
+	})
+	rules.SetEmphasisPolicy(parser.EmphasisPolicyGFM029)
+	want := []token.Inline{{Node: token.Text, Text: src}}
+	if got := rules.Inline().Parse(src); !slices.Equal(got, want) {
+		t.Errorf("Parse(%q) = %+v, want %+v", src, got, want)
+	}
+
+	rules.SetEmphasisFlanking(nil)
+	want = []token.Inline{
+		{Node: token.Emph}, {Node: token.Text, Text: "£"},
+		{Node: token.Emph, Close: true}, {Node: token.Text, Text: "bravo."},
+	}
+	if got := rules.Inline().Parse(src); !slices.Equal(got, want) {
+		t.Errorf("Parse(%q) with hook reset = %+v, want %+v", src, got, want)
+	}
+}
+
 func TestSoftBreakPolicySkipsHardBreak(t *testing.T) {
 	rules := parser.New()
 	rules.SetSoftBreakPolicy(func(string, int, int) bool {

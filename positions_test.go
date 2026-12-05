@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wenrh2004/mdflow"
 	internalrawhtml "github.com/Wenrh2004/mdflow/internal/rawhtml"
+	"github.com/Wenrh2004/mdflow/parser"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -207,6 +208,33 @@ func TestSourcePositionSlices(t *testing.T) {
 				t.Fatalf("got  %q\nwant %q", got, tc.want)
 			}
 		})
+	}
+}
+
+type splitLiteralRule struct{}
+
+func (splitLiteralRule) Name() string     { return "split-literal" }
+func (splitLiteralRule) Triggers() []byte { return []byte{'x'} }
+func (splitLiteralRule) Match(s *parser.InlineState) bool {
+	if !strings.HasPrefix(s.Src()[s.Pos():], "xy") {
+		return false
+	}
+	s.EmitAll([]token.Inline{{Node: token.Text, Text: "x"}, {Node: token.Text, Text: "y"}})
+	s.Advance(2)
+	return true
+}
+
+func TestEmitAllCoalescesLiteralText(t *testing.T) {
+	const src = "xy"
+	rules := parser.New()
+	rules.AddInlineRule(splitLiteralRule{})
+	p := mdflow.New(mdflow.WithRules(rules))
+	plain := mdflow.New()
+	if got, want := slices.Collect(p.EventsWithPositions(src)), slices.Collect(plain.EventsWithPositions(src)); !slices.Equal(got, want) {
+		t.Errorf("EventsWithPositions(%q) = %+v, want %+v", src, got, want)
+	}
+	if got, want := slices.Collect(p.Events(src)), slices.Collect(plain.Events(src)); !slices.Equal(got, want) {
+		t.Errorf("Events(%q) = %+v, want %+v", src, got, want)
 	}
 }
 
