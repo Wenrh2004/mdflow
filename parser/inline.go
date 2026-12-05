@@ -128,7 +128,7 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	s.autolink.reset()
 	s.backticks.reset()
 	s.imageDepth, s.work = 0, 0
-	s.suppressedSoftBreak = false
+	s.hasTextBoundary = false
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -183,8 +183,8 @@ func finishInlineState(s *InlineState, dst []token.Inline) ([]token.Inline, int)
 		p.flatten(s)
 	}
 	out := flattenItems(s, dst)
-	if s.suppressedSoftBreak {
-		out = slices.DeleteFunc(out, func(tok token.Inline) bool { return tok.Node == softBreakBoundary })
+	if s.hasTextBoundary {
+		out = slices.DeleteFunc(out, func(tok token.Inline) bool { return tok.Node == textBoundary })
 	}
 	work := s.work
 	// Safe to recycle: `out`'s tokens and their strings do not alias s.items or
@@ -364,9 +364,9 @@ type InlineState struct {
 	// literal text, exactly as a sealed document would, without touching the
 	// shared resolver. It is how the streaming seal-undefined policy resolves a
 	// blocked cursor early while forward definitions elsewhere still work.
-	sealLocal           bool
-	suppressedSoftBreak bool
-	speculative         bool
+	sealLocal       bool
+	hasTextBoundary bool
+	speculative     bool
 }
 
 type inlineMemoSlot struct {
@@ -470,10 +470,15 @@ func (s *InlineState) Emit(tok token.Inline) {
 	s.appendItem(inlineItem{tok: tok})
 }
 
-// EmitAll appends a run of finished tokens (e.g. a recursively parsed link text).
+// EmitAll appends a run of finished tokens, preserving any text splits within
+// the run (for example, those produced by a recursive parse).
 func (s *InlineState) EmitAll(toks []token.Inline) {
 	s.flush()
-	for _, t := range toks {
+	for i, t := range toks {
+		if i > 0 && t.Node == token.Text && toks[i-1].Node == token.Text {
+			s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
+			s.hasTextBoundary = true
+		}
 		s.observeSettledToken(t)
 		s.appendItem(inlineItem{tok: t})
 	}
@@ -693,9 +698,9 @@ func (s *InlineState) addBracket(item int, image bool) {
 	s.work++
 }
 
-// softBreakBoundary is an internal item that keeps text on either side of a
-// suppressed newline separate during coalescing. It never becomes an event.
-const softBreakBoundary token.Node = 255
+// textBoundary keeps text on either side of suppressed source syntax separate
+// during coalescing. It never becomes an event.
+const textBoundary token.Node = 255
 
 func flattenItems(s *InlineState, dst []token.Inline) []token.Inline {
 	out := dst[:0]

@@ -71,8 +71,8 @@ func (softBreakRule) Match(s *InlineState) bool {
 		s.Emit(token.Inline{Node: token.SoftBreak})
 	} else {
 		s.flush()
-		s.appendItem(inlineItem{tok: token.Inline{Node: softBreakBoundary}})
-		s.suppressedSoftBreak = true
+		s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
+		s.hasTextBoundary = true
 	}
 	s.pos++
 	return true
@@ -350,7 +350,7 @@ func (emphasisRule) Match(s *InlineState) bool {
 	if flanking := s.parser.emphasisFlanking; flanking != nil {
 		canOpen, canClose = flanking(src, i, n, c)
 	} else {
-		canOpen, canClose = scanEmphasisFlanking(src, i, n, c)
+		canOpen, canClose = scanEmphasisFlanking(src, i, n, c, s.parser.emphasisPolicy)
 	}
 	s.addDelimiter(c, n, canOpen, canClose)
 	s.pos += n

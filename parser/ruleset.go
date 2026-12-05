@@ -67,16 +67,19 @@ type InlineRule interface {
 
 // EmphasisFlanking decides whether a delimiter run can open or close emphasis.
 // The run occupies src[start:start+length] in bytes, and delimiter is '*' or '_'.
-// A nil hook uses CommonMark 0.31.2 flanking.
+// A nil hook uses the flanking rules for the selected emphasis policy.
 type EmphasisFlanking func(src string, start, length int, delimiter byte) (canOpen, canClose bool)
 
-// EmphasisPolicy selects how paired emphasis is represented in the inline stream.
+// EmphasisPolicy selects the default flanking rules and how paired emphasis is
+// represented in the inline stream.
 type EmphasisPolicy int
 
 const (
-	// EmphasisPolicyCommonMark0312 preserves nested strong emphasis by default.
+	// EmphasisPolicyCommonMark0312 uses CommonMark 0.31.2 flanking and preserves
+	// nested strong emphasis. It is the default.
 	EmphasisPolicyCommonMark0312 EmphasisPolicy = iota
-	// EmphasisPolicyGFM029 removes strong wrappers whose direct parent is strong.
+	// EmphasisPolicyGFM029 uses CommonMark 0.29 flanking and removes strong
+	// wrappers whose direct parent is strong.
 	EmphasisPolicyGFM029
 )
 

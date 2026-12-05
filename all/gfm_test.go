@@ -79,6 +79,9 @@ func TestDefaultAndAllKeepCommonMarkEmphasis(t *testing.T) {
 		{"____foo____", "<strong><strong>foo</strong></strong>"},
 		{"******foo******", "<strong><strong><strong>foo</strong></strong></strong>"},
 		{"_____foo_____", "<em><strong><strong>foo</strong></strong></em>"},
+		{"*$*alpha.", "*$*alpha."},
+		{"*£*bravo.", "*£*bravo."},
+		{"*€*charlie.", "*€*charlie."},
 	}
 	for _, profile := range []struct {
 		name string

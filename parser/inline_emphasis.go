@@ -7,21 +7,19 @@ import (
 	"github.com/Wenrh2004/mdflow/token"
 )
 
-// Unicode tables supply the required Unicode whitespace, punctuation and
-// symbol categories; ASCII punctuation is included in those same predicates.
-func scanEmphasisFlanking(src string, start, length int, delimiter byte) (canOpen, canClose bool) {
+func scanEmphasisFlanking(src string, start, length int, delimiter byte, policy EmphasisPolicy) (canOpen, canClose bool) {
 	end := start + length
 	beforeSpace, beforePunct := true, false
 	if start > 0 {
 		r, _ := utf8.DecodeLastRuneInString(src[:start])
 		beforeSpace = isUnicodeWhitespace(r)
-		beforePunct = isUnicodePunctuation(r)
+		beforePunct = isEmphasisPunctuation(r, policy)
 	}
 	afterSpace, afterPunct := true, false
 	if end < len(src) {
 		r, _ := utf8.DecodeRuneInString(src[end:])
 		afterSpace = isUnicodeWhitespace(r)
-		afterPunct = isUnicodePunctuation(r)
+		afterPunct = isEmphasisPunctuation(r, policy)
 	}
 
 	leftFlanking := !afterSpace && (!afterPunct || beforeSpace || beforePunct)
@@ -37,7 +35,10 @@ func isUnicodeWhitespace(r rune) bool {
 	return r == '\t' || r == '\n' || r == '\f' || r == '\r' || unicode.Is(unicode.Zs, r)
 }
 
-func isUnicodePunctuation(r rune) bool {
+func isEmphasisPunctuation(r rune, policy EmphasisPolicy) bool {
+	if policy == EmphasisPolicyGFM029 {
+		return (r < utf8.RuneSelf && isASCIIPunct(byte(r))) || unicode.IsPunct(r)
+	}
 	return unicode.IsPunct(r) || unicode.IsSymbol(r)
 }
 
@@ -154,12 +155,11 @@ func (s *InlineState) pairEmphasis(opener, closer *delimiter) {
 }
 
 // flattenNestedStrong applies the GFM 0.29 direct-parent rule after pairing
-// has consumed the delimiters, including any virtual closers. A strong open or
-// close whose immediate parent is also strong is removed from the item list.
-// Suppressed opens are still pushed so their matching closes see the same
-// parent and are removed too; walking once keeps deeply nested runs linear.
-// Removed items and their ranges are skipped by token and source-position
-// flattening.
+// has consumed the delimiters, including any virtual closers. Strong markers
+// directly inside strong become text boundaries so their source bytes stay
+// outside the adjacent text ranges. Suppressed opens are still pushed so their
+// matching closes see the same parent. A single pass keeps deeply nested runs
+// linear.
 func (s *InlineState) flattenNestedStrong() int {
 	var parents [16]token.Node
 	stack := parents[:0]
@@ -183,7 +183,8 @@ func (s *InlineState) flattenNestedStrong() int {
 			stack = stack[:len(stack)-1]
 		}
 		if tok.Node == token.Strong && len(stack) > 0 && stack[len(stack)-1] == token.Strong {
-			s.removeItem(index)
+			s.items[index].tok = token.Inline{Node: textBoundary}
+			s.hasTextBoundary = true
 		}
 		if !tok.Close {
 			stack = append(stack, tok.Node)
