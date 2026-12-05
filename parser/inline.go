@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -201,6 +202,7 @@ func releaseInlineState(s *InlineState) {
 	s.refs = nil
 	s.document = nil
 	s.positions = nil
+	s.parsedTextStarts = nil
 	s.speculative = false
 	s.waiting = false
 	s.sealLocal = false
@@ -286,6 +288,7 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	cloned.delimiters = append([]delimiter(nil), source.delimiters...)
 	cloned.brackets = append([]bracket(nil), source.brackets...)
 	cloned.text = append([]byte(nil), source.text...)
+	cloned.parsedTextStarts = maps.Clone(source.parsedTextStarts)
 	cloned.bareLinkDest.parenClose = append([]int(nil), source.bareLinkDest.parenClose...)
 	cloned.bareLinkDest.end = append([]int(nil), source.bareLinkDest.end...)
 	cloned.bareLinkDest.stack = append([]int(nil), source.bareLinkDest.stack...)
@@ -358,8 +361,11 @@ type InlineState struct {
 	refs              *referenceResolver
 	document          *documentState
 	positions         *inlineSource
-	pending           pendingReference
-	waiting           bool
+	// A text token returned by Parse can start after suppressed source syntax.
+	// Its address identifies that split when a rule passes the slice to EmitAll.
+	parsedTextStarts map[*token.Inline]bool
+	pending          pendingReference
+	waiting          bool
 	// sealLocal forces an unresolved reference in this one parse to fall back to
 	// literal text, exactly as a sealed document would, without touching the
 	// shared resolver. It is how the streaming seal-undefined policy resolves a
@@ -470,12 +476,12 @@ func (s *InlineState) Emit(tok token.Inline) {
 	s.appendItem(inlineItem{tok: tok})
 }
 
-// EmitAll appends a run of finished tokens, preserving any text splits within
-// the run (for example, those produced by a recursive parse).
+// EmitAll appends a run of finished tokens. Adjacent literal text coalesces.
+// Slices returned by Parse preserve text boundaries at suppressed syntax.
 func (s *InlineState) EmitAll(toks []token.Inline) {
 	s.flush()
 	for i, t := range toks {
-		if i > 0 && t.Node == token.Text && toks[i-1].Node == token.Text {
+		if s.parsedTextStarts[&toks[i]] {
 			s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
 			s.hasTextBoundary = true
 		}
@@ -486,10 +492,23 @@ func (s *InlineState) EmitAll(toks []token.Inline) {
 
 // Parse recursively parses a substring with the same rule set.
 func (s *InlineState) Parse(sub string) []token.Inline {
-	if p := s.positions; p != nil {
-		return s.parsePositionedSub(sub)
+	var tokens []token.Inline
+	if s.positions != nil {
+		tokens = s.parsePositionedSub(sub)
+	} else {
+		tokens = s.parser.Parse(sub)
 	}
-	return s.parser.Parse(sub)
+	// The recursive parse has already coalesced contiguous text. Adjacent text
+	// tokens in its result therefore mark an actual source boundary.
+	for i := 1; i < len(tokens); i++ {
+		if tokens[i-1].Node == token.Text && tokens[i].Node == token.Text {
+			if s.parsedTextStarts == nil {
+				s.parsedTextStarts = make(map[*token.Inline]bool)
+			}
+			s.parsedTextStarts[&tokens[i]] = true
+		}
+	}
+	return tokens
 }
 
 func (s *InlineState) flush() {
