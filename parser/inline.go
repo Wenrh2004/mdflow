@@ -111,30 +111,48 @@ func (p *InlineRules) startContext(
 	return out, nil, work
 }
 
+// acquireInlineState checks a state out of the pool. Scratch buffers keep their
+// capacity. Every other field is set here, so residue from the previous leaf
+// cannot survive — parsedTextStarts is keyed by token address and must not
+// outlive the parse that created it.
 func (p *InlineRules) acquireInlineState(src string, context token.InlineContext, refs *referenceResolver, document *documentState) *InlineState {
 	s, _ := p.statePool.Get().(*InlineState)
 	if s == nil {
-		s = &InlineState{parser: p}
+		s = &InlineState{}
 	}
-	s.src, s.pos, s.context, s.refs, s.items, s.text = src, 0, context, refs, s.items[:0], s.text[:0]
-	s.document = document
-	s.textFrom = -1
-	s.head, s.tail = noInlineIndex, noInlineIndex
-	s.delimiters = s.delimiters[:0]
-	s.delimiterHead, s.delimiterTail = noInlineIndex, noInlineIndex
-	s.brackets = s.brackets[:0]
-	s.bracketTop, s.inactiveLinks = noInlineIndex, noInlineIndex
-	s.imageBangAt = noInlineIndex
-	s.bareLinkDest.ready = false
+	clear(s.memos)
+	items := s.items[:0]
+	delimiters := s.delimiters[:0]
+	brackets := s.brackets[:0]
+	text := s.text[:0]
+	memos := s.memos[:0]
+	bare := s.bareLinkDest
+	bare.ready = false
+	backticks := s.backticks
+	*s = InlineState{
+		src:           src,
+		parser:        p,
+		items:         items,
+		head:          noInlineIndex,
+		tail:          noInlineIndex,
+		delimiters:    delimiters,
+		delimiterHead: noInlineIndex,
+		delimiterTail: noInlineIndex,
+		brackets:      brackets,
+		bracketTop:    noInlineIndex,
+		inactiveLinks: noInlineIndex,
+		imageBangAt:   noInlineIndex,
+		bareLinkDest:  bare,
+		backticks:     backticks,
+		text:          text,
+		textFrom:      -1,
+		context:       context,
+		memos:         memos,
+		refs:          refs,
+		document:      document,
+	}
 	s.autolink.reset()
 	s.backticks.reset()
-	s.imageDepth, s.work = 0, 0
-	s.hasTextBoundary = false
-	s.parsedTextStarts = nil
-	s.waiting = false
-	s.sealLocal = false
-	s.pending = pendingReference{}
-	s.resetMemos()
 	return s
 }
 
