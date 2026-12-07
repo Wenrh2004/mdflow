@@ -130,6 +130,7 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	s.backticks.reset()
 	s.imageDepth, s.work = 0, 0
 	s.hasTextBoundary = false
+	s.parsedTextStarts = nil
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -491,6 +492,8 @@ func (s *InlineState) EmitAll(toks []token.Inline) {
 }
 
 // Parse recursively parses a substring with the same rule set.
+// To preserve text boundaries at suppressed syntax, pass the returned slice
+// directly to EmitAll. Do not copy or append the tokens into a new slice first.
 func (s *InlineState) Parse(sub string) []token.Inline {
 	var tokens []token.Inline
 	if s.positions != nil {
