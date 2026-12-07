@@ -6,6 +6,7 @@ import (
 
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/all"
+	"github.com/Wenrh2004/mdflow/all/internal/chunkstream"
 	"github.com/Wenrh2004/mdflow/extension"
 	"github.com/Wenrh2004/mdflow/extension/alert"
 	"github.com/Wenrh2004/mdflow/extension/footnote"
@@ -224,7 +225,7 @@ func TestFootnoteProfileRegressions(t *testing.T) {
 			if got := p.HTML(tc.src); got != tc.want {
 				t.Errorf("all.New().HTML() = %q\nwant %q", got, tc.want)
 			}
-			if got := stream(p, tc.src, 1); got != tc.want {
+			if got := chunkstream.Stream(p, tc.src, 1); got != tc.want {
 				t.Errorf("all.New() stream = %q\nwant %q", got, tc.want)
 			}
 		})
@@ -246,20 +247,4 @@ func TestGFMBundleIsSubset(t *testing.T) {
 	if got, want := p.HTML("> [!NOTE]\n> body\n"), "<blockquote>\n<p>[!NOTE]\nbody</p>\n</blockquote>\n"; got != want {
 		t.Errorf("expected ordinary blockquote in GFM: got %q want %q", got, want)
 	}
-}
-
-// stream is a copy of the helper in fuzz_test.go (package all). The
-// ClusterFuzzLite native builder requires that fuzzer to stay in-package, so
-// these external tests cannot call it.
-func stream(p *mdflow.Parser, src string, chunk int, opts ...mdflow.StreamOption) string {
-	var b strings.Builder
-	s := p.Stream(opts...)
-	for len(src) > 0 {
-		n := min(chunk, len(src))
-		b.WriteString(s.Feed(src[:n]))
-		_ = s.Provisional()
-		src = src[n:]
-	}
-	b.WriteString(s.Finish())
-	return b.String()
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/all/internal/chunkstream"
 )
 
 const tableHTML = "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n</table>\n"
@@ -168,8 +169,8 @@ func FuzzSpeculativeTailCommittedBytes(f *testing.F) {
 
 func checkSpeculativeCommitted(t *testing.T, p *mdflow.Parser, src string, chunk int) {
 	t.Helper()
-	strict := stream(p, src, chunk)
-	speculative := stream(p, src, chunk, mdflow.SpeculativeTail())
+	strict := chunkstream.Stream(p, src, chunk)
+	speculative := chunkstream.Stream(p, src, chunk, mdflow.SpeculativeTail())
 	batch := p.HTML(src)
 	if speculative != strict || strict != batch {
 		t.Fatalf("src %q, chunk %d\nspeculative: %q\n     strict: %q\n      batch: %q", src, chunk, speculative, strict, batch)
