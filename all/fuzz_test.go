@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/all/internal/chunkstream"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
 )
 
@@ -37,22 +37,9 @@ func FuzzAllProfiles(f *testing.F) {
 		if chunk <= 0 {
 			chunk = 1
 		}
-		if streamed := stream(safe, src, chunk); streamed != got {
+		if streamed := chunkstream.Stream(safe, src, chunk); streamed != got {
 			t.Fatalf("stream (chunk %d) differs from HTML\n src: %q\n  got: %q\n want: %q", chunk, src, streamed, got)
 		}
 		_ = trusted.HTML(src)
 	})
-}
-
-func stream(p *mdflow.Parser, src string, chunk int, opts ...mdflow.StreamOption) string {
-	var b strings.Builder
-	s := p.Stream(opts...)
-	for len(src) > 0 {
-		n := min(chunk, len(src))
-		b.WriteString(s.Feed(src[:n]))
-		_ = s.Provisional()
-		src = src[n:]
-	}
-	b.WriteString(s.Finish())
-	return b.String()
 }
