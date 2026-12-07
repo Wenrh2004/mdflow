@@ -12,10 +12,9 @@ from informal citations. Issue #8 refers to the pipeless table row as example
 201; this file numbers it 202. Tests identify cases by markdown, expected HTML,
 section, and `start_line` in this pin, not by example number alone.
 
-`expected-failures.json` lists current misses for this pin. Each entry records
-the input, the official expected HTML, and a reason. The conformance test
-fails if a listed case starts passing or a new unlisted miss appears.
+All 670 enabled examples pass. `expected-failures.json` contains an empty
+array. The conformance test flags any new miss or stale entry.
 
 To refresh the pin, replace `spec.txt` from a newer cmark-gfm tag and update
-the tag and commit recorded here. Run the GFM conformance test and rebuild the
-expected-failure list from any new misses.
+the tag and commit recorded here. Run the GFM conformance test against the
+updated examples.

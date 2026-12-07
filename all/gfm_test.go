@@ -68,6 +68,39 @@ func TestGFMSyntax(t *testing.T) {
 	}
 }
 
+func TestDefaultAndAllKeepCommonMarkEmphasis(t *testing.T) {
+	cases := []struct{ src, body string }{
+		{"__foo, __bar__, baz__", "<strong>foo, <strong>bar</strong>, baz</strong>"},
+		{"foo******bar*********baz", "foo<strong><strong><strong>bar</strong></strong></strong>***baz"},
+		{"__foo __bar__ baz__", "<strong>foo <strong>bar</strong> baz</strong>"},
+		{"____foo__ bar__", "<strong><strong>foo</strong> bar</strong>"},
+		{"**foo **bar****", "<strong>foo <strong>bar</strong></strong>"},
+		{"****foo****", "<strong><strong>foo</strong></strong>"},
+		{"____foo____", "<strong><strong>foo</strong></strong>"},
+		{"******foo******", "<strong><strong><strong>foo</strong></strong></strong>"},
+		{"_____foo_____", "<em><strong><strong>foo</strong></strong></em>"},
+		{"*$*alpha.", "*$*alpha."},
+		{"*£*bravo.", "*£*bravo."},
+		{"*€*charlie.", "*€*charlie."},
+	}
+	for _, profile := range []struct {
+		name string
+		p    *mdflow.Parser
+	}{
+		{"default", mdflow.New()},
+		{"all", all.New()},
+	} {
+		t.Run(profile.name, func(t *testing.T) {
+			for _, tc := range cases {
+				want := "<p>" + tc.body + "</p>\n"
+				if got := profile.p.HTML(tc.src); got != want {
+					t.Errorf("HTML(%q) = %q, want %q", tc.src, got, want)
+				}
+			}
+		})
+	}
+}
+
 // The whole point of the streaming design is that chunk boundaries are
 // invisible. A table is the hardest case — it accumulates lines across chunks —
 // so feeding it byte by byte must still match a single-shot parse.

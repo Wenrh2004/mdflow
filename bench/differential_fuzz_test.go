@@ -15,8 +15,12 @@ import (
 	gmhtml "github.com/yuin/goldmark/renderer/html"
 
 	"github.com/Wenrh2004/mdflow"
-	"github.com/Wenrh2004/mdflow/extension/gfm"
+	mdext "github.com/Wenrh2004/mdflow/extension"
+	"github.com/Wenrh2004/mdflow/extension/autolink"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
+	"github.com/Wenrh2004/mdflow/extension/strikethrough"
+	"github.com/Wenrh2004/mdflow/extension/table"
+	"github.com/Wenrh2004/mdflow/extension/tasklist"
 )
 
 // goldmarkCommonMarkOracle is CommonMark-only goldmark with trusted raw HTML,
@@ -27,7 +31,7 @@ var goldmarkCommonMarkOracle = goldmark.New(
 )
 
 // goldmarkGFMOracle is goldmark's GFM bundle (Linkify, Table, Strikethrough,
-// TaskList) with trusted raw HTML, matching mdflow's gfm.GFM + WithUnsafeHTML.
+// TaskList) with trusted raw HTML and nested strong emphasis.
 // Typographer is omitted because it is not official GFM. Tagfilter is applied
 // per official example and goldmark has no equivalent, so this comparison
 // keeps trusted raw HTML on both sides rather than mixing policies.
@@ -38,7 +42,10 @@ var goldmarkGFMOracle = goldmark.New(
 
 var (
 	mdflowCommonMarkOracle = mdflow.New(rawhtml.WithUnsafeHTML())
-	mdflowGFMOracle        = mdflow.New(mdflow.WithExtensions(gfm.GFM), rawhtml.WithUnsafeHTML())
+	mdflowGFMOracle        = mdflow.New(
+		mdflow.WithExtensions(mdext.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList, autolink.Autolink}),
+		rawhtml.WithUnsafeHTML(),
+	)
 )
 
 const (
@@ -430,13 +437,10 @@ func TestGoldmarkCommonMarkDifferential(t *testing.T) {
 	reportUnusedApprovedDiffs(t, approved, seen)
 }
 
-// TestGoldmarkGFMDifferential compares the official GFM profile (gfm.GFM and
-// trusted raw HTML) with goldmark's GFM extensions on every enabled official
-// GFM 0.29 example, plus a few extra seeds. Known disagreements belong in
-// testdata/goldmark-gfm-approved-diffs.json with a reason. Emphasis-nesting
-// cases that only exist because GFM 0.29 still expects CommonMark 0.29 must
-// stay on that list if goldmark disagrees; they are not a reason to change
-// mdflow's CommonMark 0.31.2 core.
+// TestGoldmarkGFMDifferential compares the four GFM syntax extensions with
+// CommonMark 0.31.2 emphasis against goldmark's GFM extensions on every enabled
+// official GFM 0.29 example, plus a few extra seeds. Known disagreements
+// belong in testdata/goldmark-gfm-approved-diffs.json with a reason.
 func TestGoldmarkGFMDifferential(t *testing.T) {
 	approved := loadApprovedGoldmarkDiffs(t, gfmApprovedDiffsPath)
 	seen := make(map[string]bool)
@@ -474,9 +478,8 @@ func FuzzGoldmarkCommonMark(f *testing.F) {
 	})
 }
 
-// FuzzGoldmarkGFM feeds arbitrary input to gfm.GFM with trusted raw HTML and
-// goldmark's matching GFM oracle. Seed corpus entries run under ordinary go
-// test; actual fuzzing requires -fuzz.
+// FuzzGoldmarkGFM uses the same syntax and HTML profiles as
+// TestGoldmarkGFMDifferential. Seed corpus entries run under ordinary go test.
 func FuzzGoldmarkGFM(f *testing.F) {
 	for _, ex := range loadEnabledGFMSpec(f) {
 		f.Add(ex.Markdown)

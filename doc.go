@@ -22,9 +22,11 @@
 // extensions; the mdflow facade deliberately composes the internal raw-HTML
 // capability into its default CommonMark profile.
 //
-// Use [New] for complete CommonMark 0.31.2, [NewBuilder] to add capabilities,
-// or the umbrella `all` module for CommonMark with GFM, GitHub alerts,
-// GitHub footnotes, and the Memos extensions:
+// Use [New] for complete CommonMark 0.31.2 and [NewBuilder] to add capabilities.
+// The gfm.GFM bundle adds the four GFM syntax extensions and selects the
+// GFM 0.29 emphasis policy, which flattens direct strong-in-strong nesting.
+// The umbrella all module keeps CommonMark 0.31.2 emphasis and adds the four
+// GFM syntax extensions, GitHub alerts and footnotes, and the Memos extensions:
 //
 //	import "github.com/Wenrh2004/mdflow/all"
 //	html := all.New().HTML(src)

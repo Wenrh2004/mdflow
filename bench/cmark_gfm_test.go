@@ -13,10 +13,12 @@ import (
 
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension"
+	"github.com/Wenrh2004/mdflow/extension/gfm"
 	"github.com/Wenrh2004/mdflow/extension/rawhtml"
 	"github.com/Wenrh2004/mdflow/extension/strikethrough"
 	"github.com/Wenrh2004/mdflow/extension/table"
 	"github.com/Wenrh2004/mdflow/extension/tasklist"
+	mdparser "github.com/Wenrh2004/mdflow/parser"
 )
 
 type cmarkGFMApprovedDiff struct {
@@ -33,20 +35,22 @@ type cmarkGFMCase struct {
 	Extensions []string
 }
 
-// Official GFM conformance enables tables, strikethrough and task lists for
-// the whole suite, autolink literals only on fences tagged autolink, and
-// tagfilter only on fences tagged tagfilter. The cmark-gfm flags and the
-// mdflow parser follow that per-example policy so a globally enabled
-// extension cannot be recorded as a parse disagreement.
+// Official GFM conformance enables GFM 0.29 emphasis, tables, strikethrough
+// and task lists for the whole suite. Both oracles enable autolink literals
+// and tagfilter only on fences with the corresponding tag.
 var (
-	mdflowGFMCoreOracle = mdflow.New(
-		mdflow.WithExtensions(extension.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList}),
-		rawhtml.WithUnsafeHTML(),
-	)
-	mdflowGFMFilteredOracle = mdflow.New(
-		mdflow.WithExtensions(extension.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList}),
-		rawhtml.WithFilteredHTML(),
-	)
+	cmarkGFMCore = extension.Set{
+		table.Table, strikethrough.Strikethrough, tasklist.TaskList,
+		extension.Capability{
+			Name: "gfm-emphasis",
+			Syntax: func(rules *mdparser.RuleSet) {
+				rules.SetEmphasisPolicy(mdparser.EmphasisPolicyGFM029)
+			},
+		},
+	}
+	mdflowGFMCoreOracle     = mdflow.New(mdflow.WithExtensions(cmarkGFMCore), rawhtml.WithUnsafeHTML())
+	mdflowGFMFilteredOracle = mdflow.New(mdflow.WithExtensions(cmarkGFMCore), rawhtml.WithFilteredHTML())
+	mdflowGFMAutolinkOracle = mdflow.New(mdflow.WithExtensions(gfm.GFM), rawhtml.WithUnsafeHTML())
 )
 
 func TestCmarkGFMCommonMark(t *testing.T) {
@@ -80,7 +84,7 @@ func officialGFMOracle(ex cmarkGFMCase) (*mdflow.Parser, []string) {
 	case hasGFMExtension(ex.Extensions, "tagfilter"):
 		return mdflowGFMFilteredOracle, append(args, "-e", "tagfilter")
 	case hasGFMExtension(ex.Extensions, "autolink"):
-		return mdflowGFMOracle, append(args, "-e", "autolink")
+		return mdflowGFMAutolinkOracle, append(args, "-e", "autolink")
 	default:
 		return mdflowGFMCoreOracle, args
 	}

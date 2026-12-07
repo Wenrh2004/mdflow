@@ -14,6 +14,7 @@ import (
 	"github.com/Wenrh2004/mdflow/extension/strikethrough"
 	"github.com/Wenrh2004/mdflow/extension/table"
 	"github.com/Wenrh2004/mdflow/extension/tasklist"
+	"github.com/Wenrh2004/mdflow/parser"
 )
 
 // gfmSpecEnabledCount and gfmSpecTotalCount are the official counts in the
@@ -72,8 +73,8 @@ func loadExpectedFailures(t *testing.T) (map[string]expectedFailure, []expectedF
 	if err := json.Unmarshal(raw, &list); err != nil {
 		t.Fatalf("parse %s: %v", gfmExpectedPath, err)
 	}
-	if len(list) == 0 {
-		t.Fatalf("%s held no entries", gfmExpectedPath)
+	if list == nil {
+		t.Fatalf("%s must contain a JSON array", gfmExpectedPath)
 	}
 	byKey := make(map[string]expectedFailure, len(list))
 	for _, item := range list {
@@ -206,10 +207,10 @@ func formatExample(e gfmSpecExample) string {
 }
 
 // TestGFMConformance runs the official GFM 0.29 suite against the GFM profile
-// (tables, strikethrough, task lists, and autolink literals when the official
-// example is tagged `autolink`). The official runner enables only the
-// extensions named on each fence, and the CommonMark Autolinks counterexamples
-// keep their expected HTML only when autolink literals are off. HTML policy
+// (GFM 0.29 emphasis, tables, strikethrough, task lists, and autolink literals
+// when the official example is tagged `autolink`). The official runner enables
+// the extensions named on each fence, and the CommonMark Autolinks examples
+// keep their expected HTML when autolink literals are off. HTML policy
 // follows each official example: tagfilter cases use rawhtml.WithFilteredHTML,
 // and every other case uses trusted verbatim raw HTML, matching the official
 // expected markup. Known current misses are listed in
@@ -235,7 +236,15 @@ func TestGFMConformance(t *testing.T) {
 	// examples, so they stay on for the whole suite. Autolink literals do, and
 	// are enabled only for fences tagged `autolink`, matching the official
 	// runner.
-	gfmCore := extension.Set{table.Table, strikethrough.Strikethrough, tasklist.TaskList}
+	gfmCore := extension.Set{
+		table.Table, strikethrough.Strikethrough, tasklist.TaskList,
+		extension.Capability{
+			Name: "gfm-emphasis",
+			Syntax: func(rules *parser.RuleSet) {
+				rules.SetEmphasisPolicy(parser.EmphasisPolicyGFM029)
+			},
+		},
+	}
 	standard := mdflow.New(mdflow.WithExtensions(gfmCore), rawhtml.WithUnsafeHTML())
 	standardWithAutolink := mdflow.New(mdflow.WithExtensions(gfm.GFM), rawhtml.WithUnsafeHTML())
 	filtered := mdflow.New(mdflow.WithExtensions(gfmCore), rawhtml.WithFilteredHTML())

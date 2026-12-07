@@ -11,7 +11,7 @@
     "example": 354,
     "section": "Emphasis and strong emphasis",
     "markdown": "*$*alpha.\n\n*\u00a3*bravo.\n\n*\u20ac*charlie.\n",
-    "reason": "cmark-gfm's HTML renderer suppresses a strong tag directly inside another strong tag, matching the CommonMark 0.29 emphasis nesting expected by GFM 0.29. mdflow renders each nested strong tag as specified by CommonMark 0.31.2.",
+    "reason": "CommonMark 0.31.2 counts non-ASCII currency symbols as punctuation for emphasis flanking. cmark-gfm uses the CommonMark 0.29 definition, which excludes those symbols and allows emphasis around the pound and euro signs here. The ASCII dollar sign counts as punctuation in both versions.",
     "mdflow_html": "<p>*$*alpha.</p><p>*\u00a3*bravo.</p><p>*\u20ac*charlie.</p>",
     "cmark_gfm_html": "<p>*$*alpha.</p><p><em>\u00a3</em>bravo.</p><p><em>\u20ac</em>charlie.</p>"
   },

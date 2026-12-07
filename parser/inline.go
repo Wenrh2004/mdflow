@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ type InlineRules struct {
 	post             []inlinePost
 	triggers         [256]bool
 	emphasisFlanking EmphasisFlanking
+	emphasisPolicy   EmphasisPolicy
 	softBreakPolicy  SoftBreakPolicy
 	statePool        sync.Pool
 }
@@ -127,7 +129,8 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	s.autolink.reset()
 	s.backticks.reset()
 	s.imageDepth, s.work = 0, 0
-	s.suppressedSoftBreak = false
+	s.hasTextBoundary = false
+	s.parsedTextStarts = nil
 	s.waiting = false
 	s.sealLocal = false
 	s.pending = pendingReference{}
@@ -182,8 +185,8 @@ func finishInlineState(s *InlineState, dst []token.Inline) ([]token.Inline, int)
 		p.flatten(s)
 	}
 	out := flattenItems(s, dst)
-	if s.suppressedSoftBreak {
-		out = slices.DeleteFunc(out, func(tok token.Inline) bool { return tok.Node == softBreakBoundary })
+	if s.hasTextBoundary {
+		out = slices.DeleteFunc(out, func(tok token.Inline) bool { return tok.Node == textBoundary })
 	}
 	work := s.work
 	// Safe to recycle: `out`'s tokens and their strings do not alias s.items or
@@ -200,6 +203,7 @@ func releaseInlineState(s *InlineState) {
 	s.refs = nil
 	s.document = nil
 	s.positions = nil
+	s.parsedTextStarts = nil
 	s.speculative = false
 	s.waiting = false
 	s.sealLocal = false
@@ -285,6 +289,7 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	cloned.delimiters = append([]delimiter(nil), source.delimiters...)
 	cloned.brackets = append([]bracket(nil), source.brackets...)
 	cloned.text = append([]byte(nil), source.text...)
+	cloned.parsedTextStarts = maps.Clone(source.parsedTextStarts)
 	cloned.bareLinkDest.parenClose = append([]int(nil), source.bareLinkDest.parenClose...)
 	cloned.bareLinkDest.end = append([]int(nil), source.bareLinkDest.end...)
 	cloned.bareLinkDest.stack = append([]int(nil), source.bareLinkDest.stack...)
@@ -357,15 +362,18 @@ type InlineState struct {
 	refs              *referenceResolver
 	document          *documentState
 	positions         *inlineSource
-	pending           pendingReference
-	waiting           bool
+	// A text token returned by Parse can start after suppressed source syntax.
+	// Its address identifies that split when a rule passes the slice to EmitAll.
+	parsedTextStarts map[*token.Inline]bool
+	pending          pendingReference
+	waiting          bool
 	// sealLocal forces an unresolved reference in this one parse to fall back to
 	// literal text, exactly as a sealed document would, without touching the
 	// shared resolver. It is how the streaming seal-undefined policy resolves a
 	// blocked cursor early while forward definitions elsewhere still work.
-	sealLocal           bool
-	suppressedSoftBreak bool
-	speculative         bool
+	sealLocal       bool
+	hasTextBoundary bool
+	speculative     bool
 }
 
 type inlineMemoSlot struct {
@@ -469,21 +477,41 @@ func (s *InlineState) Emit(tok token.Inline) {
 	s.appendItem(inlineItem{tok: tok})
 }
 
-// EmitAll appends a run of finished tokens (e.g. a recursively parsed link text).
+// EmitAll appends a run of finished tokens. Adjacent literal text coalesces.
+// Slices returned by Parse preserve text boundaries at suppressed syntax.
 func (s *InlineState) EmitAll(toks []token.Inline) {
 	s.flush()
-	for _, t := range toks {
+	for i, t := range toks {
+		if s.parsedTextStarts[&toks[i]] {
+			s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
+			s.hasTextBoundary = true
+		}
 		s.observeSettledToken(t)
 		s.appendItem(inlineItem{tok: t})
 	}
 }
 
 // Parse recursively parses a substring with the same rule set.
+// To preserve text boundaries at suppressed syntax, pass the returned slice
+// directly to EmitAll. Do not copy or append the tokens into a new slice first.
 func (s *InlineState) Parse(sub string) []token.Inline {
-	if p := s.positions; p != nil {
-		return s.parsePositionedSub(sub)
+	var tokens []token.Inline
+	if s.positions != nil {
+		tokens = s.parsePositionedSub(sub)
+	} else {
+		tokens = s.parser.Parse(sub)
 	}
-	return s.parser.Parse(sub)
+	// The recursive parse has already coalesced contiguous text. Adjacent text
+	// tokens in its result therefore mark an actual source boundary.
+	for i := 1; i < len(tokens); i++ {
+		if tokens[i-1].Node == token.Text && tokens[i].Node == token.Text {
+			if s.parsedTextStarts == nil {
+				s.parsedTextStarts = make(map[*token.Inline]bool)
+			}
+			s.parsedTextStarts[&tokens[i]] = true
+		}
+	}
+	return tokens
 }
 
 func (s *InlineState) flush() {
@@ -692,9 +720,9 @@ func (s *InlineState) addBracket(item int, image bool) {
 	s.work++
 }
 
-// softBreakBoundary is an internal item that keeps text on either side of a
-// suppressed newline separate during coalescing. It never becomes an event.
-const softBreakBoundary token.Node = 255
+// textBoundary keeps text on either side of suppressed source syntax separate
+// during coalescing. It never becomes an event.
+const textBoundary token.Node = 255
 
 func flattenItems(s *InlineState, dst []token.Inline) []token.Inline {
 	out := dst[:0]

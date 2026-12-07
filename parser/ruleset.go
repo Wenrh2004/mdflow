@@ -67,8 +67,21 @@ type InlineRule interface {
 
 // EmphasisFlanking decides whether a delimiter run can open or close emphasis.
 // The run occupies src[start:start+length] in bytes, and delimiter is '*' or '_'.
-// A nil hook uses CommonMark 0.31.2 flanking.
+// A nil hook uses the flanking rules for the selected emphasis policy.
 type EmphasisFlanking func(src string, start, length int, delimiter byte) (canOpen, canClose bool)
+
+// EmphasisPolicy selects the default flanking rules and how paired emphasis is
+// represented in the inline stream.
+type EmphasisPolicy int
+
+const (
+	// EmphasisPolicyCommonMark0312 uses CommonMark 0.31.2 flanking and preserves
+	// nested strong emphasis. It is the default.
+	EmphasisPolicyCommonMark0312 EmphasisPolicy = iota
+	// EmphasisPolicyGFM029 uses CommonMark 0.29 flanking and removes strong
+	// wrappers whose direct parent is strong.
+	EmphasisPolicyGFM029
+)
 
 // SoftBreakPolicy reports whether the soft line break at src[start:end] should
 // be kept as a SoftBreak token. The byte offsets refer to the inline source,
@@ -176,6 +189,7 @@ func (c *RuleSet) Clone() *RuleSet {
 			post:             append([]inlinePost(nil), c.inline.post...),
 			triggers:         c.inline.triggers,
 			emphasisFlanking: c.inline.emphasisFlanking,
+			emphasisPolicy:   c.inline.emphasisPolicy,
 			softBreakPolicy:  c.inline.softBreakPolicy,
 		},
 	}
@@ -236,6 +250,10 @@ func (c *RuleSet) PrependInlineRule(r InlineRule) {
 // SetEmphasisFlanking installs fn during construction of the rule set.
 // The hook must be safe for concurrent use once the rule set is shared.
 func (c *RuleSet) SetEmphasisFlanking(fn EmphasisFlanking) { c.inline.emphasisFlanking = fn }
+
+// SetEmphasisPolicy selects the emphasis policy during construction of the rule
+// set. Like other construction hooks, it must be called before sharing the set.
+func (c *RuleSet) SetEmphasisPolicy(policy EmphasisPolicy) { c.inline.emphasisPolicy = policy }
 
 // SetSoftBreakPolicy installs fn during construction of the rule set.
 // The hook must be safe for concurrent use once the rule set is shared.

@@ -118,6 +118,9 @@ func (p *inlineSource) settle(s *InlineState, from, item, text int) {
 	}
 	var emitted []int
 	for i := item; i < len(s.items); i++ {
+		if s.items[i].tok.Node == textBoundary {
+			continue
+		}
 		if _, ok := p.items[i]; !ok {
 			emitted = append(emitted, i)
 		}
@@ -213,7 +216,7 @@ func (p *inlineSource) flatten(s *InlineState) {
 		if item.removed || item.delimiterChar != 0 && item.delimiterLen == 0 {
 			continue
 		}
-		if item.tok.Node == softBreakBoundary {
+		if item.tok.Node == textBoundary {
 			previousText = false
 			continue
 		}
