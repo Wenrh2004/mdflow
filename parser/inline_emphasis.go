@@ -57,7 +57,10 @@ func processEmphasis(s *InlineState, stackBottom int) int {
 		return 0
 	}
 
-	var openersBottom [2][3][2]int
+	// Slots are '*', '_' and any other delimiter byte. Strikethrough is the
+	// only other byte; a second extension character would need its own slot,
+	// because a shared floor can hide one character's opener behind the other.
+	var openersBottom [3][3][2]int
 	for charIndex := range openersBottom {
 		for mod := range openersBottom[charIndex] {
 			for both := range openersBottom[charIndex][mod] {
@@ -75,10 +78,7 @@ func processEmphasis(s *InlineState, stackBottom int) int {
 			continue
 		}
 
-		charIndex := 0
-		if closer.char == '_' {
-			charIndex = 1
-		}
+		charIndex := delimiterCharIndex(closer.char)
 		bothIndex := 0
 		if closer.canOpen {
 			bothIndex = 1
@@ -135,16 +135,33 @@ func processEmphasis(s *InlineState, stackBottom int) int {
 	return work
 }
 
+func delimiterCharIndex(ch byte) int {
+	switch ch {
+	case '_':
+		return 1
+	case '*':
+		return 0
+	default:
+		return 2
+	}
+}
+
 func (s *InlineState) pairEmphasis(opener, closer *delimiter) {
 	use := 1
-	node := token.Emph
+	tok := token.Inline{Node: token.Emph}
+	if opener.tag != token.NoTag {
+		tok = token.Inline{Node: token.Custom, Tag: opener.tag}
+	}
 	if opener.count >= 2 && closer.count >= 2 {
 		use = 2
-		node = token.Strong
+		if opener.tag == token.NoTag {
+			tok.Node = token.Strong
+		}
 	}
 
-	open := s.insertAfter(opener.item, token.Inline{Node: node})
-	closeItem := s.insertBefore(closer.item, token.Inline{Node: node, Close: true})
+	open := s.insertAfter(opener.item, tok)
+	tok.Close = true
+	closeItem := s.insertBefore(closer.item, tok)
 	if p := s.positions; p != nil {
 		p.pair(opener.item, closer.item, open, closeItem, use)
 	}
@@ -214,7 +231,7 @@ func (s *InlineState) completeOpenEmphasis() int {
 		candidate := s.delimiters[index]
 		s.removeDelimiter(index)
 		work++
-		if !candidate.canOpen || candidate.item == s.tail {
+		if !candidate.canOpen || !candidate.speculativeClose || candidate.item == s.tail {
 			continue
 		}
 		// A virtual closer needs an item for pairing but never becomes text.

@@ -29,6 +29,16 @@ func TestCommonMarkInlineWhitespaceStaysContextSensitive(t *testing.T) {
 			want: "<p><code>foo   bar  baz</code></p>\n",
 		},
 		{
+			name: "form feed is content between the stripped spaces",
+			src:  "` \f `\n",
+			want: "<p><code>\f</code></p>\n",
+		},
+		{
+			name: "a span of only spaces keeps them",
+			src:  "`   `\n",
+			want: "<p><code>   </code></p>\n",
+		},
+		{
 			name: "official hard break example 640 stays inside code",
 			src:  "`code  \nspan`\n",
 			want: "<p><code>code   span</code></p>\n",

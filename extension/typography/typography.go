@@ -2,10 +2,10 @@
 // `~subscript~`, `^superscript^` and `||spoiler||` as an mdflow extension.
 //
 // Each wrapper parses its content recursively, so `==a **b**==` nests properly.
-// Subscript shares the `~` trigger with strikethrough and must be registered
-// after it, so a parser with typography but not strikethrough reads `~~x~~` as
-// an empty subscript. The gfm+memos bundling in the `all` module registers
-// strikethrough first, which is the supported pairing.
+// Subscript shares the `~` trigger with strikethrough. It is prepended so a
+// single tilde is tried first, and it declines an empty body, so `~~x~~` falls
+// through to strikethrough. A parser with typography but not strikethrough
+// still reads `~~x~~` as text, because the empty body is not a subscript.
 package typography
 
 import (
@@ -34,10 +34,10 @@ var Typography = extension.Capability{
 }
 
 // Syntax registers the four wrapper rules on p, independent of any renderer.
-// Subscript is registered first to match the original ordering; within the `~`
-// trigger a strikethrough rule registered ahead of it still wins.
+// Subscript is prepended so it runs before strikethrough on `~`. It returns
+// false for an empty body, which is what lets `~~strike~~` reach strikethrough.
 func Syntax(p *parser.RuleSet) {
-	p.AddInlineRule(wrapRule{"subscript", "~", subscriptTag})
+	p.PrependInlineRule(wrapRule{"subscript", "~", subscriptTag})
 	p.AddInlineRule(wrapRule{"highlight", "==", highlightTag})
 	p.AddInlineRule(wrapRule{"superscript", "^", superscriptTag})
 	p.AddInlineRule(wrapRule{"spoiler", "||", spoilerTag})

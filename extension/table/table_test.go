@@ -54,8 +54,64 @@ func TestTableRenders(t *testing.T) {
 			"| a | b |\nnot a table\n",
 			"<p>| a | b |\nnot a table</p>\n",
 		},
+		{
+			"lone pipe is not a header",
+			"|\n-:\n",
+			"<p>|\n-:</p>\n",
+		},
+		{
+			"two pipes are an empty cell",
+			"||\n-:\n",
+			"<table>\n<thead>\n<tr>\n<th align=\"right\"></th>\n</tr>\n</thead>\n</table>\n",
+		},
 	}
 	p := newParser()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := p.HTML(tc.in); got != tc.want {
+				t.Errorf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// GFM allows a one-cell table whose header and delimiter have no pipe.
+// A line of only hyphens stays a setext heading. A lazy line inside a
+// blockquote stays paragraph text; it is not pulled out into a table.
+func TestPipelessDelimiterRow(t *testing.T) {
+	p := newParser()
+	cases := []struct{ name, in, want string }{
+		{
+			"colon delimiter",
+			"0\n:-\n",
+			"<table>\n<thead>\n<tr>\n<th align=\"left\">0</th>\n</tr>\n</thead>\n</table>\n",
+		},
+		{
+			"delimiter splits the paragraph above the header",
+			"00\n0\n-:\n",
+			"<p>00</p>\n<table>\n<thead>\n<tr>\n<th align=\"right\">0</th>\n</tr>\n</thead>\n</table>\n",
+		},
+		{
+			"form feed is cell text and delimiter padding",
+			"\f\n-\f\n",
+			"<table>\n<thead>\n<tr>\n<th>\f</th>\n</tr>\n</thead>\n</table>\n",
+		},
+		{
+			"lazy delimiter stays paragraph text",
+			">0\n-- \n",
+			"<blockquote>\n<p>0\n--</p>\n</blockquote>\n",
+		},
+		{
+			"indented underline is not a delimiter",
+			"Foo\n    ---\n",
+			"<p>Foo\n---</p>\n",
+		},
+		{
+			"setext still wins at the top level",
+			"0\n-- \n",
+			"<h2>0</h2>\n",
+		},
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := p.HTML(tc.in); got != tc.want {

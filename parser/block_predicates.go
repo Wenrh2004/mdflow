@@ -230,7 +230,9 @@ func parseFenceOpenLine(line blockLine) (ch byte, length, indent int, info strin
 	if n < 3 {
 		return 0, 0, 0, "", false
 	}
-	rest := strings.TrimSpace(r[n:])
+	// CommonMark trims only spaces and tabs around a fence info string, not
+	// form feed or other Unicode whitespace (strings.TrimSpace would).
+	rest := strings.Trim(r[n:], " \t")
 	if c == '`' && strings.ContainsRune(rest, '`') {
 		return 0, 0, 0, "", false
 	}

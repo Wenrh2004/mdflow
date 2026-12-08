@@ -91,7 +91,11 @@ func normalizeCodeSpan(s string) string {
 	if strings.IndexByte(s, '\n') >= 0 {
 		s = strings.ReplaceAll(s, "\n", " ")
 	}
-	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.TrimSpace(s) != "" {
+	// CommonMark strips one leading and one trailing space only when the span
+	// is not entirely U+0020. Form feed and other non-spaces are content, so
+	// ` \f ` becomes `\f`. strings.TrimSpace would treat that as empty and
+	// keep the padding.
+	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
 		s = s[1 : len(s)-1]
 	}
 	return s
@@ -110,7 +114,9 @@ func hasURIScheme(s string) bool {
 	}
 	for i := colon + 1; i < len(s); i++ {
 		c := s[i]
-		if c <= 0x20 || c == 0x7f || c == '<' || c == '>' {
+		// ASCII controls are U+0000–U+001F. DEL is a valid absolute-URI byte
+		// and is percent-encoded in the href (`<A0:\x7f>`).
+		if c <= 0x20 || c == '<' || c == '>' {
 			return false
 		}
 	}

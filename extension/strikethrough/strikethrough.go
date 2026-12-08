@@ -1,15 +1,15 @@
-// Package strikethrough implements GFM `~~text~~` as an mdflow extension.
+// Package strikethrough implements GFM strikethrough as an mdflow extension.
 //
-// It is deliberately the smallest possible capability — one inline rule and one
-// paired render target — and so serves as the reference for writing an inline
-// extension entirely against the public seam: an [parser.InlineRule] whose Match
-// is written in terms of Src/Pos/Parse/Emit/Advance, with no access to
-// unexported parser state.
+// A strikethrough is a matching delimiter run of one or two tildes (`~there~`,
+// `~~Hi~~`). Three or more tildes are literal, including the case where a
+// longer run would otherwise split into a shorter one. The runs share the
+// emphasis delimiter stack, so they follow the same flanking rules, the rule
+// of three, and the same interaction with emphasis and code spans. A single
+// tilde is not closed over a speculative tail; `~~` is, matching the streaming
+// preview of an unfinished double-tilde strike.
 package strikethrough
 
 import (
-	"strings"
-
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension"
 	"github.com/Wenrh2004/mdflow/parser"
@@ -32,35 +32,34 @@ var Strikethrough = extension.Capability{
 // renderer.
 func Syntax(p *parser.RuleSet) { p.AddInlineRule(strikeRule{}) }
 
-// IsStrikethrough reports whether e enters or leaves a `~~strike~~` run.
+// IsStrikethrough reports whether e enters or leaves a strikethrough run.
 func IsStrikethrough(e mdflow.Event) bool {
 	return e.Node == token.Custom && e.Tag == strikeTag
 }
 
-// strikeRule handles `~~text~~`, parsing its content recursively so emphasis
-// and other inline syntax inside a strike run still applies.
+// strikeRule handles a tilde run of one or two characters. Longer runs, and the
+// tail of a longer run, stay literal so `~~~not~~~` does not become a strike.
 type strikeRule struct{}
 
 func (strikeRule) Name() string     { return "strikethrough" }
 func (strikeRule) Triggers() []byte { return []byte{'~'} }
 func (strikeRule) Match(s *parser.InlineState) bool {
 	src, i := s.Src(), s.Pos()
-	if !strings.HasPrefix(src[i:], "~~") {
+	// A preceding tilde means this byte is the tail of a run of three or more
+	// (or of a tilde that was already taken, including an escaped one). Goldmark
+	// and cmark-gfm both refuse to start a new strike there.
+	if i > 0 && src[i-1] == '~' {
 		return false
 	}
-	rest := src[i+2:]
-	end := strings.Index(rest, "~~")
-	width := 2
-	if end < 0 {
-		if !s.Speculative() || rest == "" {
-			return false
-		}
-		end, width = len(rest), 0
+	n := 0
+	for i+n < len(src) && src[i+n] == '~' {
+		n++
 	}
-	inner := s.Parse(rest[:end])
-	s.Emit(token.Inline{Node: token.Custom, Tag: strikeTag})
-	s.EmitAll(inner)
-	s.Emit(token.Inline{Node: token.Custom, Tag: strikeTag, Close: true})
-	s.Advance(2 + end + width)
+	if n == 0 || n > 2 {
+		return false
+	}
+	// A single '~' stays literal until its closer arrives. Closing it in a
+	// speculative preview would flash <del> over a half-typed subscript.
+	s.MarkDelimiter(n, strikeTag, n == 2)
 	return true
 }

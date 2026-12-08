@@ -86,6 +86,22 @@ func TestWithUnsafeHTMLUsesTheDefaultSyntax(t *testing.T) {
 	}
 }
 
+func TestFormFeedOpensHTMLBlock(t *testing.T) {
+	p := unsafeParser()
+	// Type 1 and type 6 follow CommonMark whitespace, which includes U+000C.
+	// Type 7 allows only spaces and tabs after the tag, so <A\f stays text.
+	cases := []struct{ in, want string }{
+		{"<stYle\f", "<stYle\f\n"},
+		{"<div\f", "<div\f\n"},
+		{"<A\f", "<p>&lt;A\f</p>\n"},
+	}
+	for _, tc := range cases {
+		if got := p.HTML(tc.in); got != tc.want {
+			t.Fatalf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestUnsafeOutputCommutesWithSyntaxSelection(t *testing.T) {
 	const src = "<i>trusted</i>\n"
 	const wantOutput = "<p><i>trusted</i></p>\n"

@@ -43,6 +43,17 @@ func TestCommonMarkListTightnessAndBlockLayout(t *testing.T) {
 	}
 }
 
+func TestBlankAfterQuotedListLoosensItem(t *testing.T) {
+	t.Parallel()
+	// The blank line does not continue the blockquote, so it separates the
+	// quoted list from the following paragraph. cmark-gfm wraps that paragraph.
+	const src = "0) >* \n\n   0\n"
+	const want = "<ol start=\"0\">\n<li>\n<blockquote>\n<ul>\n<li></li>\n</ul>\n</blockquote>\n<p>0</p>\n</li>\n</ol>\n"
+	if got := mdflow.New().HTML(src); got != want {
+		t.Fatalf("HTML(%q)\n got: %q\nwant: %q", src, got, want)
+	}
+}
+
 func TestListStreamCommitsOnlyFinalLayout(t *testing.T) {
 	t.Parallel()
 
