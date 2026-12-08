@@ -41,15 +41,23 @@ func (s *BlockState) InListItem() bool {
 	return t != nil && t.node == token.ListItem
 }
 
-func (s *BlockState) noteBlankLine(blankFrom int) {
+func (s *BlockState) noteBlankLine(blankFrom, matched int) {
 	if blankFrom < 0 {
 		return
 	}
-	// A blank belongs first to the deepest active list item. If it later
-	// escapes a nested list, closeContainersFrom promotes it to the containing
-	// item as descendant; marking every ancestor now would incorrectly loosen
-	// the outer list in example 319.
-	for i := len(s.stack) - 1; i >= blankFrom; i-- {
+	if matched > len(s.stack) {
+		matched = len(s.stack)
+	}
+	// A blank has one owner. If it fails to continue a list item, that item
+	// owns it (`*\n\n* c`, and `- -\n\n  - inner` where the blank loosens only
+	// the inner list). Marking an ancestor as well loosens the outer item.
+	// A blank that stops at a blockquote is not inside the quoted item
+	// (`0) >* \n\n   0`); the item outside the quote owns it.
+	if matched < len(s.stack) && s.stack[matched].node == token.ListItem {
+		s.stack[matched].pending = true
+		return
+	}
+	for i := matched - 1; i >= blankFrom; i-- {
 		if s.stack[i].node == token.ListItem {
 			s.stack[i].pending = true
 			return
@@ -103,6 +111,37 @@ func (s *BlockState) OpenParagraphLines() []string {
 func (s *BlockState) OpenParagraphContent() []string {
 	lines := s.OpenParagraphLines()
 	return lines[leadingDefinitionLines(lines, nil):]
+}
+
+// DetachParagraphPrefix emits the open paragraph except its last content
+// line, and leaves that line open as a one-line paragraph. A GFM delimiter
+// can then promote just the header row, which is what cmark-gfm does when
+// the delimiter is not the paragraph's second line (`00\n0\n-:`). Link
+// reference definitions stay on the emitted prefix. It reports false when
+// there is no prefix to detach.
+func (s *BlockState) DetachParagraphPrefix() bool {
+	if s.leaf == nil || s.leaf.node != token.Paragraph || len(s.leaf.lines) < 2 {
+		return false
+	}
+	lines := s.leaf.lines
+	skip := leadingDefinitionLines(lines, nil)
+	if len(lines)-skip < 2 {
+		return false
+	}
+	last := lines[len(lines)-1]
+	var kept sourceContent
+	var havePos bool
+	if p := s.positions; p != nil {
+		kept, havePos = p.detachLastLine()
+	}
+	s.leaf.lines = lines[:len(lines)-1]
+	s.closeLeaf()
+	lf := s.beginLeaf(token.Paragraph)
+	lf.lines = append(lf.lines, last)
+	if havePos {
+		s.positions.reopenLine(kept)
+	}
+	return true
 }
 
 // DiscardOpenParagraph drops the open paragraph without emitting it, while
@@ -242,7 +281,7 @@ func (s *BlockState) appendIndentedBlank(line blockLine, blankFrom int) {
 
 func (s *BlockState) commitIndentedBlank() {
 	if s.leaf != nil && s.leaf.pendingBlank > 0 {
-		s.noteBlankLine(s.leaf.blankFrom)
+		s.noteBlankLine(s.leaf.blankFrom, len(s.stack))
 	}
 }
 
@@ -309,9 +348,17 @@ func PromoteParagraph[S any](s *BlockState, tag token.Tag, scratch S) {
 	var sourceLines []sourceContent
 	if s.leaf != nil && s.leaf.node == token.Paragraph {
 		// Leading link reference definitions belong to the document, not to
-		// the promoted block: register them exactly as closing the paragraph
-		// would, and absorb only what follows (as cmark-gfm does).
-		skip := leadingDefinitionLines(s.leaf.lines, &s.references)
+		// the promoted block. The last line is the header the table rule
+		// already chose. It stays in the table even when it looks like a
+		// definition (`prefix\n[x]: /u\n:-`); registering that line would
+		// publish the label and turn a later `[x]` into a link.
+		skip := leadingDefinitionLines(s.leaf.lines, nil)
+		if skip >= len(s.leaf.lines) && len(s.leaf.lines) > 0 {
+			skip = len(s.leaf.lines) - 1
+		}
+		if skip > 0 {
+			leadingDefinitionLines(s.leaf.lines[:skip], &s.references)
+		}
 		lines = append(lines, s.leaf.lines[skip:]...)
 		if p := s.positions; p != nil {
 			sourceLines = p.lines[skip:]

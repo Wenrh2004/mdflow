@@ -570,18 +570,54 @@ func (s *InlineState) trimTrailingWhitespace() int {
 	return spaces
 }
 
-// addDelimiter records a pending delimiter run for the pairing pass.
+// addDelimiter records a pending emphasis run for the pairing pass.
 //
 // The literal fallback string is deliberately not materialised here: most runs
 // are either consumed by a pair or are short, so only genuinely leftover runs
 // pay for a strings.Repeat, in flattenItems.
 func (s *InlineState) addDelimiter(ch byte, n int, canOpen, canClose bool) {
+	s.addDelimiterRun(ch, n, canOpen, canClose, token.NoTag, true)
+}
+
+// MarkDelimiter records the n-byte run at Pos as a delimiter that pairs into
+// tag, using the same flanking rules and delimiter stack as emphasis. The run
+// must be n copies of one byte. Any byte other than '_' is classified like
+// '*'. A run that can neither open nor close is literal text.
+//
+// EmphasisFlanking is only consulted for '*' and '_', which is the set that
+// callback is specified to see. An extended delimiter such as '~' uses the
+// default flanking rules even when a hook is installed.
+//
+// speculativeClose reports whether an opener that is still unmatched at the
+// end of a speculative parse may cover the remainder. Strikethrough sets it
+// for `~~` and leaves a single `~` unset, so a half-typed subscript does not
+// flash as <del>. A run that pairing only partly consumes also loses it, so
+// `~~bold~` does not wrap the leftover tilde in a second <del>.
+func (s *InlineState) MarkDelimiter(n int, tag token.Tag, speculativeClose bool) {
+	ch := s.src[s.pos]
+	var canOpen, canClose bool
+	if flanking := s.parser.emphasisFlanking; flanking != nil && (ch == '*' || ch == '_') {
+		canOpen, canClose = flanking(s.src, s.pos, n, ch)
+	} else {
+		canOpen, canClose = scanEmphasisFlanking(s.src, s.pos, n, ch, s.parser.emphasisPolicy)
+	}
+	if !canOpen && !canClose {
+		s.AddText(s.src[s.pos : s.pos+n])
+		s.pos += n
+		return
+	}
+	s.addDelimiterRun(ch, n, canOpen, canClose, tag, speculativeClose)
+	s.pos += n
+}
+
+func (s *InlineState) addDelimiterRun(ch byte, n int, canOpen, canClose bool, tag token.Tag, speculativeClose bool) {
 	s.flush()
 	item := s.appendItem(inlineItem{delimiterChar: ch, delimiterLen: n})
 	index := len(s.delimiters)
 	s.delimiters = append(s.delimiters, delimiter{
 		item: item, prev: s.delimiterTail, next: noInlineIndex,
 		char: ch, count: n, original: n, canOpen: canOpen, canClose: canClose,
+		tag: tag, speculativeClose: speculativeClose,
 	})
 	if s.delimiterTail == noInlineIndex {
 		s.delimiterHead = index
@@ -605,14 +641,17 @@ type inlineItem struct {
 
 // delimiter is one stable entry in the emphasis delimiter stack. original is
 // retained after partial consumption because CommonMark's rule of three is
-// defined in terms of the runs the delimiters came from.
+// defined in terms of the runs the delimiters came from. A non-zero tag pairs
+// into custom open/close tokens instead of emphasis or strong.
 type delimiter struct {
 	item              int
 	prev, next        int
 	count, original   int
 	char              byte
 	canOpen, canClose bool
+	speculativeClose  bool
 	removed           bool
+	tag               token.Tag
 }
 
 // bracket is a potential link or image opener. inactiveLinks is an ordinal

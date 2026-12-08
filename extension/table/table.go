@@ -78,7 +78,11 @@ func IsTable(e mdflow.Event) bool {
 // ---- syntax ----
 
 func holdHeader(s *parser.BlockState) {
-	if _, ok := possibleHeader(s); ok {
+	// Only a line that already contains a pipe is held out of the provisional
+	// view. Any other paragraph still streams; a pipeless one-cell table is
+	// recognised when the delimiter arrives, without blanking ordinary prose.
+	lines := s.OpenParagraphContent()
+	if len(lines) == 1 && strings.ContainsRune(lines[0], '|') {
 		s.DiscardOpenParagraph()
 	}
 }
@@ -87,10 +91,13 @@ func holdHeader(s *parser.BlockState) {
 // header. Promotion and provisional hold-back both retain those definitions.
 func possibleHeader(s *parser.BlockState) (string, bool) {
 	lines := s.OpenParagraphContent()
-	if len(lines) == 1 && strings.ContainsRune(lines[0], '|') {
-		return lines[0], true
+	// A one-cell header has no pipe. GFM still pairs it with a delimiter row
+	// such as `:--` or `-- `. The header is the last line of the paragraph:
+	// earlier lines stay a paragraph (`00\n0\n-:`).
+	if len(lines) == 0 {
+		return "", false
 	}
-	return "", false
+	return lines[len(lines)-1], true
 }
 
 // tableRule starts a table when the current line is a delimiter row agreeing
@@ -101,24 +108,10 @@ type tableRule struct{}
 func (tableRule) Name() string { return "table" }
 
 func (tableRule) Open(s *parser.BlockState, in parser.Line) bool {
-	line := in.Text
 	if s.AccumulatorTag() == tableTag {
 		return false // an open table's rows are claimed by continueTable
 	}
-	header, ok := possibleHeader(s)
-	if !ok {
-		return false
-	}
-	aligns, ok := parseDelimiterRow(line)
-	if !ok {
-		return false
-	}
-	if countCells(header) != len(aligns) {
-		return false
-	}
-	// Absorb the paragraph as the header, then accumulate body rows onto it.
-	parser.PromoteParagraph(s, tableTag, tableScratch{aligns: aligns})
-	return true
+	return openTable(s, in.Text)
 }
 
 // continueTable folds one more body row into the open table. It returns false
@@ -263,7 +256,7 @@ func emitRow(yield func(token.BlockEvent), row string, aligns []token.Align, hea
 // splitRow splits a table row on unescaped pipes, dropping the optional leading
 // and trailing pipe. Cells are subslices of row.
 func splitRow(dst []string, row string) []string {
-	row = strings.TrimSpace(row)
+	row = trimSpaceTab(row)
 	row = strings.TrimPrefix(row, "|")
 	if strings.HasSuffix(row, "|") && !strings.HasSuffix(row, "\\|") {
 		row = row[:len(row)-1]
@@ -275,11 +268,17 @@ func splitRow(dst []string, row string) []string {
 			continue
 		}
 		if row[i] == '|' {
-			dst = append(dst, strings.TrimSpace(row[start:i]))
+			dst = append(dst, trimSpaceTab(row[start:i]))
 			start = i + 1
 		}
 	}
-	return append(dst, strings.TrimSpace(row[start:]))
+	return append(dst, trimSpaceTab(row[start:]))
+}
+
+// trimSpaceTab drops leading and trailing spaces and tabs. cmark-gfm's cell
+// trim is that set, not Unicode spaces: a form feed is cell text.
+func trimSpaceTab(s string) string {
+	return strings.Trim(s, " \t")
 }
 
 // unescapePipes drops the backslash from each escaped pipe so a cell can
@@ -304,7 +303,7 @@ func unescapePipes(s string) string {
 
 // countCells counts the cells a row would split into, without allocating.
 func countCells(row string) int {
-	row = strings.TrimSpace(row)
+	row = trimSpaceTab(row)
 	row = strings.TrimPrefix(row, "|")
 	if strings.HasSuffix(row, "|") && !strings.HasSuffix(row, "\\|") {
 		row = row[:len(row)-1]
@@ -322,10 +321,38 @@ func countCells(row string) int {
 	return n
 }
 
-// parseDelimiterRow recognises `| --- | :-: | ---: |` and returns one alignment
-// per column.
+// openTable promotes the last line of the open paragraph when line is its
+// delimiter row. Lines above that header stay a paragraph.
+func openTable(s *parser.BlockState, line string) bool {
+	header, ok := possibleHeader(s)
+	if !ok {
+		return false
+	}
+	// A line that is only one pipe is not a header row. cmark-gfm leaves
+	// `|\n-:` as a paragraph, while `||\n-:` is an empty cell and is a table.
+	if trimSpaceTab(header) == "|" {
+		return false
+	}
+	aligns, ok := parseDelimiterRow(line)
+	if !ok {
+		return false
+	}
+	if countCells(header) != len(aligns) {
+		return false
+	}
+	if len(s.OpenParagraphContent()) > 1 && !s.DetachParagraphPrefix() {
+		return false
+	}
+	// Absorb the header line, then accumulate body rows onto it.
+	parser.PromoteParagraph(s, tableTag, tableScratch{aligns: aligns})
+	return true
+}
+
+// parseDelimiterRow recognises `| --- | :-: | ---: |` and a one-cell row with
+// no pipe (`:--`, `-- `). A line of only hyphens is a setext underline or a
+// thematic break, not a delimiter.
 func parseDelimiterRow(line string) ([]token.Align, bool) {
-	if !strings.ContainsRune(line, '-') || !strings.ContainsRune(line, '|') {
+	if !strings.ContainsRune(line, '-') || onlyHyphens(line) || delimiterIndent(line) > 3 {
 		return nil, false
 	}
 	cells := splitRow(nil, line)
@@ -343,7 +370,44 @@ func parseDelimiterRow(line string) ([]token.Align, bool) {
 	return aligns, true
 }
 
+// delimiterIndent is the leading space/tab width. Four or more columns is
+// indented code, which cannot interrupt a paragraph, so it is not a delimiter.
+func delimiterIndent(line string) int {
+	col := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ' ':
+			col++
+		case '\t':
+			col += 4 - col%4
+		default:
+			return col
+		}
+		if col > 3 {
+			return col
+		}
+	}
+	return col
+}
+
+// onlyHyphens reports whether line is nothing but `-`. Spaces, colons, and
+// pipes make it a possible delimiter instead of a setext/thematic line.
+func onlyHyphens(line string) bool {
+	if line == "" {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func parseDelimiterCell(c string) (token.Align, bool) {
+	// The delimiter scanner treats space, tab, VT and form feed as padding.
+	// Cell text does not; that trim already happened in splitRow.
+	c = strings.Trim(c, " \t\v\f")
 	if c == "" {
 		return token.AlignDefault, false
 	}

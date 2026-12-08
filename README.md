@@ -604,7 +604,8 @@ hard/soft line breaks. Raw HTML is recognised through an extension capability
 and escaped by default.
 
 **Official GFM 0.29 (`mdflow.New(mdflow.WithExtensions(gfm.GFM))`)** — tables,
-strikethrough, task lists and autolink literals, plus GFM 0.29 emphasis. This
+strikethrough (a matching run of one or two tildes; three or more stay literal),
+task lists and autolink literals, plus GFM 0.29 emphasis. This
 policy flattens a strong span directly inside another strong span. For example,
 `****foo****` renders as `<strong>foo</strong>` under GFM 0.29 and as
 `<strong><strong>foo</strong></strong>` under CommonMark 0.31.2. Raw HTML is

@@ -350,7 +350,9 @@ func scanEmailDomain(src string, i int) (end int, ok bool) {
 		nseg++
 		i = j
 		if i < len(src) && src[i] == '.' {
-			if i+1 < len(src) && isEmailDomainChar(src[i+1]) {
+			// A dot continues the address only when the next label starts
+			// with an alphanumeric. `0@-.-.-.-A` stops at the first dot.
+			if i+1 < len(src) && isAlnum(src[i+1]) {
 				i++
 				continue
 			}
@@ -362,11 +364,16 @@ func scanEmailDomain(src string, i int) (end int, ok bool) {
 	if nseg < 2 {
 		return i, false
 	}
-	last := src[i-1]
-	if last == '-' || last == '_' {
+	// cmark-gfm accepts the address only when the last domain byte is a
+	// letter. A trailing digit (`0@-.-.-.-0`) is not an email autolink.
+	if !isASCIILetter(src[i-1]) {
 		return i, false
 	}
 	return i, true
+}
+
+func isASCIILetter(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func isAlnum(c byte) bool {

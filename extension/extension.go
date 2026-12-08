@@ -58,8 +58,9 @@ func (c Capability) Render(r renderer.Renderer) {
 // Set is an ordered group of capabilities that acts as one.
 //
 // Order is load-bearing within each half: rules registered earlier win their
-// trigger byte, so strikethrough must precede typography's subscript rule on
-// `~`. Applying all the rules and then all the renderings preserves that,
+// trigger byte. Subscript prepends itself on `~` and declines an empty body,
+// so a single tilde is tried before strikethrough and `~~` still falls
+// through. Applying all the rules and then all the renderings preserves that,
 // because the two halves never contend with each other.
 type Set []Extension
 

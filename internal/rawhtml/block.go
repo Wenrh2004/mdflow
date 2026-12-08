@@ -165,7 +165,9 @@ func hasType1Prefix(tail, name string) bool {
 		return true
 	}
 	c := tail[len(name)]
-	return c == ' ' || c == '\t' || c == '>'
+	// CommonMark whitespace includes form feed. Type 1 is "followed by
+	// whitespace, `>`, or the end of the line", so `<style\f` is a block.
+	return c == ' ' || c == '\t' || c == '\f' || c == '>'
 }
 
 func blockEnds(tag token.Tag, line string) bool {
@@ -201,7 +203,8 @@ func startsType6(tail string) bool {
 		return false
 	}
 	rest := tail[n:]
-	return rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '>' || strings.HasPrefix(rest, "/>")
+	// Form feed is CommonMark whitespace, so it opens a type 6 block (`<div\f`).
+	return rest == "" || rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\f' || rest[0] == '>' || strings.HasPrefix(rest, "/>")
 }
 
 // HTML block type 6 names from CommonMark 0.31.2, kept sorted for binary search.

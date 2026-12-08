@@ -193,7 +193,7 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 
 	rest, matched, blankFrom := s.matchPrefix(line)
 	if rest.blank() {
-		s.noteBlankLine(blankFrom)
+		s.noteBlankLine(blankFrom, matched)
 		if top := s.top(); matched == len(s.stack) && top != nil && top.quoted && !top.hasChild {
 			top.quoteBlank = true
 		}

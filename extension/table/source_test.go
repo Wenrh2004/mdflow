@@ -59,3 +59,32 @@ func TestTableSourcePositions(t *testing.T) {
 		t.Fatal("table event stream changed with positions enabled")
 	}
 }
+
+func TestTablePositionsNBSPAndPipeless(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(Table))
+	for _, src := range []string{
+		"\u00a0a\n:-\n",
+		"a\n:-\n",
+		" \u00a0a | b\n:- | --\n",
+		"|\u00a0x | y |\n| --- | --- |\n",
+		"x | \u00a0y\n--- | ---\n",
+		"a\f | b\n--- | ---\n",
+	} {
+		positioned := slices.Collect(p.EventsWithPositions(src))
+		plain := slices.Collect(p.Events(src))
+		if len(positioned) != len(plain) {
+			t.Fatalf("EventsWithPositions(%q) has %d events, Events has %d", src, len(positioned), len(plain))
+		}
+		for i, e := range positioned {
+			r := e.Source
+			if r.Start < 0 || r.End < r.Start || r.End > len(src) {
+				t.Fatalf("EventsWithPositions(%q) event %d out of bounds: %+v", src, i, e)
+			}
+			e.Source = mdflow.Range{}
+			positioned[i] = e
+		}
+		if !slices.Equal(positioned, plain) {
+			t.Fatalf("EventsWithPositions(%q) changed the event stream", src)
+		}
+	}
+}

@@ -32,6 +32,7 @@ func TestRenderHTML(t *testing.T) {
 		{"link title", `[go](https://go.dev "Go")` + "\n", `<p><a href="https://go.dev" title="Go">go</a></p>` + "\n"},
 		{"image", "![alt](/a.png)\n", `<p><img src="/a.png" alt="alt" /></p>` + "\n"},
 		{"autolink", "<https://go.dev>\n", `<p><a href="https://go.dev">https://go.dev</a></p>` + "\n"},
+		{"DEL in autolink", "<A0:\x7f>\n", "<p><a href=\"A0:%7F\">A0:\x7f</a></p>\n"},
 		{"email autolink", "<a@b.com>\n", `<p><a href="mailto:a@b.com">a@b.com</a></p>` + "\n"},
 		{"thematic break", "---\n", "<hr />\n"},
 		{"escaping", "a < b & c\n", "<p>a &lt; b &amp; c</p>\n"},

@@ -169,6 +169,32 @@ func (p *blockSource) appendLine(c sourceContent) {
 	p.leafEnd = p.line.stop
 }
 
+// detachLastLine removes the last buffered content line so the prefix can be
+// closed on its own. The returned line owns its byte ranges.
+func (p *blockSource) detachLastLine() (sourceContent, bool) {
+	if len(p.lines) == 0 {
+		return sourceContent{}, false
+	}
+	last := p.lines[len(p.lines)-1]
+	last.bytes = append([]drive.Range(nil), last.bytes...)
+	p.lines = p.lines[:len(p.lines)-1]
+	if n := len(p.lines); n > 0 {
+		p.leafEnd = p.lines[n-1].ending.Start
+	}
+	return last, true
+}
+
+// reopenLine starts a leaf whose only content is a line detached from the
+// previous paragraph. beginLeaf has already pointed the leaf at the current
+// (delimiter) line; this puts it back on the detached line.
+func (p *blockSource) reopenLine(line sourceContent) {
+	p.lines = append(p.lines[:0], line)
+	p.leafStart = line.start
+	p.leafEnd = line.ending.Start
+	p.bodyAnchor = line.ending.End
+	p.promotionEnd = 0
+}
+
 func joinSourceContent(lines []sourceContent, literal bool, anchor int) sourceContent {
 	out := sourceContent{anchor: anchor}
 	if len(lines) == 0 {

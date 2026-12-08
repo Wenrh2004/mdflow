@@ -20,6 +20,9 @@ func TestProvisionalSpeculativeExtensions(t *testing.T) {
 		{"strikethrough", "Hello ~~bold~~", map[string]string{
 			"Hello ~~": "<p>Hello ~~</p>\n", "Hello ~~bo": "<p>Hello <del>bo</del></p>\n",
 		}},
+		{"leftover tilde is not a second del", "~~bold~", map[string]string{
+			"~~bold~": "<p>~<del>bold</del></p>\n",
+		}},
 		{"highlight", "Hello ==bold==", map[string]string{
 			"Hello ==": "<p>Hello ==</p>\n", "Hello ==bo": "<p>Hello <mark>bo</mark></p>\n",
 		}},

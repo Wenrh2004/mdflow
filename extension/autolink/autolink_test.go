@@ -64,6 +64,21 @@ func TestOfficialGFMAutolinkExamples(t *testing.T) {
 			"<p><a href=\"mailto:foo@bar.baz\">foo@bar.baz</a></p>\n",
 		},
 		{
+			"domain ending in a digit is not an email",
+			"0@-.-.-.-0\n",
+			"<p>0@-.-.-.-0</p>\n",
+		},
+		{
+			"dot followed by a hyphen is not an email",
+			"0@-.-.-.-A\n",
+			"<p>0@-.-.-.-A</p>\n",
+		},
+		{
+			"first domain label may start with a hyphen",
+			"user@-foo.com\n",
+			"<p><a href=\"mailto:user@-foo.com\">user@-foo.com</a></p>\n",
+		},
+		{
 			"630 plus after at is invalid",
 			"hello@mail+xyz.example isn't valid, but hello+xyz@mail.example is.\n",
 			"<p>hello@mail+xyz.example isn't valid, but <a href=\"mailto:hello+xyz@mail.example\">hello+xyz@mail.example</a> is.</p>\n",

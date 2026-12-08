@@ -19,6 +19,7 @@ func TestPatchStreamAll(t *testing.T) {
 		"some words www.example.org and http://domain.net or test@example.net\n",
 		"a footnote[^first] and [id]\n\n[^first]: details\n\n[id]: /u\n",
 		"中文 words *强调*\n后文",
+		"+ 00 [0000\n\n000000",
 	} {
 		for _, n := range []int{1, 2, 3, 7, 16, 64, 0} {
 			checkAllPatches(t, src, n, true)
