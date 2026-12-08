@@ -43,6 +43,25 @@ func TestCommonMarkListTightnessAndBlockLayout(t *testing.T) {
 	}
 }
 
+func TestBlankInsideNestedListDoesNotLoosenOuter(t *testing.T) {
+	t.Parallel()
+	// The blank belongs to the inner list only. The outer item stays tight,
+	// matching cmark-gfm. Batch HTML and stream Finish must agree.
+	const src = "- -\n\n  - inner\n- outer\n"
+	const want = "<ul>\n<li>\n<ul>\n<li></li>\n<li>\n<p>inner</p>\n</li>\n</ul>\n</li>\n<li>outer</li>\n</ul>\n"
+	p := mdflow.New()
+	if got := p.HTML(src); got != want {
+		t.Fatalf("HTML(%q)\n got: %q\nwant: %q", src, got, want)
+	}
+	stream := p.Stream()
+	var got strings.Builder
+	got.WriteString(stream.Feed(src))
+	got.WriteString(stream.Finish())
+	if got.String() != want {
+		t.Fatalf("stream Finish(%q)\n got: %q\nwant: %q", src, got.String(), want)
+	}
+}
+
 func TestBlankAfterQuotedListLoosensItem(t *testing.T) {
 	t.Parallel()
 	// The blank line does not continue the blockquote, so it separates the

@@ -33,6 +33,7 @@ func TestMemosFlavourSyntax(t *testing.T) {
 		{"subscript", "H~2~O\n", "<p>H<sub>2</sub>O</p>\n"},
 		{"superscript", "x^2^\n", "<p>x<sup>2</sup></p>\n"},
 		{"strikethrough still wins over subscript", "~~gone~~\n", "<p><del>gone</del></p>\n"},
+		{"subscript does not take a double-tilde closer", "~~a~b~~\n", "<p><del>a~b</del></p>\n"},
 		{"spoiler", "||secret||\n", "<p><details><summary>secret</summary></details></p>\n"},
 		{
 			"reference",

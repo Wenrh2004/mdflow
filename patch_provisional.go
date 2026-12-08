@@ -16,6 +16,9 @@ import (
 type patchText struct {
 	scanned, word, cut int
 	stopped            bool
+	// base is the prefix of the line advance last walked. A later pending
+	// line is not that line, and cut is not an index into it.
+	base string
 }
 
 func (t *patchText) advance(text string) string {
@@ -39,6 +42,9 @@ func (t *patchText) advance(text string) string {
 		default:
 			t.stopped = true
 		}
+	}
+	if n := t.scanned; n <= len(text) && n != len(t.base) && (t.base == "" || strings.HasPrefix(text, t.base)) {
+		t.base = strings.Clone(text[:n])
 	}
 	return text[before:t.cut]
 }
@@ -201,7 +207,11 @@ func (s *PatchStream) snapshot() (events []patchSnapshotEvent, offset int, suppr
 			// Preserve the word boundary while excluding stable text from the
 			// snapshot scan. The first line starts with ordinary prose.
 			text, ok := patchPendingText(pending)
-			if ok && !strings.Contains(text[leaf.text.cut:], "[") {
+			// cut indexes the line advance walked. A blank line can leave that
+			// leaf open while pending is the next line (`+ 00 [0000\n\n0`),
+			// which is shorter than cut and panics if sliced.
+			same := ok && leaf.text.scanned <= len(leaf.text.base) && strings.HasPrefix(text, leaf.text.base[:leaf.text.scanned])
+			if same && leaf.text.cut <= len(text) && !strings.Contains(text[leaf.text.cut:], "[") {
 				pending, offset = "a"+text[leaf.text.cut:], 1
 			}
 		}

@@ -47,6 +47,22 @@ func TestSyntaxOnlyKeepsText(t *testing.T) {
 	}
 }
 
+func TestEmphasisFlankingHookDoesNotSeeTilde(t *testing.T) {
+	rules := parser.New()
+	strikethrough.Syntax(rules)
+	rules.SetEmphasisFlanking(func(_ string, _, _ int, delimiter byte) (bool, bool) {
+		if delimiter != '*' && delimiter != '_' {
+			t.Errorf("EmphasisFlanking saw %q; the callback is only for * and _", delimiter)
+		}
+		return false, false
+	})
+	got := mdflow.NewWith(rules, html.NewRenderer(), strikethrough.Strikethrough).HTML("~a~ *b* _c_\n")
+	want := "<p><del>a</del> *b* _c_</p>\n"
+	if got != want {
+		t.Fatalf("HTML = %q, want %q", got, want)
+	}
+}
+
 func TestIsStrikethrough(t *testing.T) {
 	p := newParser()
 	n := 0

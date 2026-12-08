@@ -1,0 +1,18 @@
+[
+  {
+    "markdown": "[\\\\0]:(",
+    "reason": "An unclosed parenthesized destination stays a paragraph. Goldmark drops the line, so its raw HTML is empty."
+  },
+  {
+    "markdown": "[0]:(\n=",
+    "reason": "The same unclosed destination before a setext underline. mdflow keeps a heading; goldmark's raw HTML is only the underline."
+  },
+  {
+    "markdown": "[0]:(0\n000",
+    "reason": "Parentheses in a destination must match. Goldmark drops the definition line and keeps the following paragraph."
+  },
+  {
+    "markdown": "[0]:\n0(000",
+    "reason": "The unclosed parenthesis is on the next line. Goldmark drops both lines."
+  }
+]

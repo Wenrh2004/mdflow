@@ -48,13 +48,14 @@ func (s *BlockState) noteBlankLine(blankFrom, matched int) {
 	if matched > len(s.stack) {
 		matched = len(s.stack)
 	}
-	// A blank that fails to continue a list item is that item's trailing
-	// separator (`*\n\n* c`). A blank that stops at a blockquote is not a
-	// separator for the item inside the quote (`0) >* \n\n   0`); it belongs
-	// to the item outside the quote. Only the deepest matched item is marked,
-	// so a blank inside a sublist does not loosen the outer list (example 319).
+	// A blank has one owner. If it fails to continue a list item, that item
+	// owns it (`*\n\n* c`, and `- -\n\n  - inner` where the blank loosens only
+	// the inner list). Marking an ancestor as well loosens the outer item.
+	// A blank that stops at a blockquote is not inside the quoted item
+	// (`0) >* \n\n   0`); the item outside the quote owns it.
 	if matched < len(s.stack) && s.stack[matched].node == token.ListItem {
 		s.stack[matched].pending = true
+		return
 	}
 	for i := matched - 1; i >= blankFrom; i-- {
 		if s.stack[i].node == token.ListItem {
@@ -347,9 +348,17 @@ func PromoteParagraph[S any](s *BlockState, tag token.Tag, scratch S) {
 	var sourceLines []sourceContent
 	if s.leaf != nil && s.leaf.node == token.Paragraph {
 		// Leading link reference definitions belong to the document, not to
-		// the promoted block: register them exactly as closing the paragraph
-		// would, and absorb only what follows (as cmark-gfm does).
-		skip := leadingDefinitionLines(s.leaf.lines, &s.references)
+		// the promoted block. The last line is the header the table rule
+		// already chose. It stays in the table even when it looks like a
+		// definition (`prefix\n[x]: /u\n:-`); registering that line would
+		// publish the label and turn a later `[x]` into a link.
+		skip := leadingDefinitionLines(s.leaf.lines, nil)
+		if skip >= len(s.leaf.lines) && len(s.leaf.lines) > 0 {
+			skip = len(s.leaf.lines) - 1
+		}
+		if skip > 0 {
+			leadingDefinitionLines(s.leaf.lines[:skip], &s.references)
+		}
 		lines = append(lines, s.leaf.lines[skip:]...)
 		if p := s.positions; p != nil {
 			sourceLines = p.lines[skip:]

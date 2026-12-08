@@ -87,6 +87,11 @@ func TestPipelessDelimiterRow(t *testing.T) {
 			"<table>\n<thead>\n<tr>\n<th align=\"left\">0</th>\n</tr>\n</thead>\n</table>\n",
 		},
 		{
+			"header that looks like a link definition stays a cell",
+			"prefix\n[x]: /u\n:-\n\n[x]\n",
+			"<p>prefix</p>\n<table>\n<thead>\n<tr>\n<th align=\"left\">[x]: /u</th>\n</tr>\n</thead>\n</table>\n<p>[x]</p>\n",
+		},
+		{
 			"delimiter splits the paragraph above the header",
 			"00\n0\n-:\n",
 			"<p>00</p>\n<table>\n<thead>\n<tr>\n<th align=\"right\">0</th>\n</tr>\n</thead>\n</table>\n",

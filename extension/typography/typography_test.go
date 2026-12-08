@@ -18,6 +18,7 @@ func TestTypographyRenders(t *testing.T) {
 		"==hi==\n":      "<p><mark>hi</mark></p>\n",
 		"==a **b**==\n": "<p><mark>a <strong>b</strong></mark></p>\n", // content nests
 		"H~2~O\n":       "<p>H<sub>2</sub>O</p>\n",
+		"~~a~b~~\n":     "<p>~~a~b~~</p>\n", // each subscript tilde is a single '~'
 		"x^2^\n":        "<p>x<sup>2</sup></p>\n",
 		"||secret||\n":  "<p><details><summary>secret</summary></details></p>\n",
 		"==open only\n": "<p>==open only</p>\n", // no close: literal

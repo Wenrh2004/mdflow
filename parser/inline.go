@@ -584,14 +584,19 @@ func (s *InlineState) addDelimiter(ch byte, n int, canOpen, canClose bool) {
 // must be n copies of one byte. Any byte other than '_' is classified like
 // '*'. A run that can neither open nor close is literal text.
 //
+// EmphasisFlanking is only consulted for '*' and '_', which is the set that
+// callback is specified to see. An extended delimiter such as '~' uses the
+// default flanking rules even when a hook is installed.
+//
 // speculativeClose reports whether an opener that is still unmatched at the
 // end of a speculative parse may cover the remainder. Strikethrough sets it
 // for `~~` and leaves a single `~` unset, so a half-typed subscript does not
-// flash as <del>.
+// flash as <del>. A run that pairing only partly consumes also loses it, so
+// `~~bold~` does not wrap the leftover tilde in a second <del>.
 func (s *InlineState) MarkDelimiter(n int, tag token.Tag, speculativeClose bool) {
 	ch := s.src[s.pos]
 	var canOpen, canClose bool
-	if flanking := s.parser.emphasisFlanking; flanking != nil {
+	if flanking := s.parser.emphasisFlanking; flanking != nil && (ch == '*' || ch == '_') {
 		canOpen, canClose = flanking(s.src, s.pos, n, ch)
 	} else {
 		canOpen, canClose = scanEmphasisFlanking(s.src, s.pos, n, ch, s.parser.emphasisPolicy)

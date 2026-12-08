@@ -23,8 +23,9 @@ import (
 // GitHub alerts and footnotes, and Memos (math, hashtags, typography, resources).
 //
 // The order is load-bearing — the raw-HTML rule must follow the core autolink
-// on `<`. Subscript prepends itself ahead of strikethrough on `~` and declines
-// an empty body, so `H~2~O` stays a subscript and `~~strike~~` still strikes.
+// on `<`. Subscript prepends itself ahead of strikethrough on `~` and only
+// matches one independent '~' on each side, so `H~2~O` stays a subscript and
+// `~~strike~~` / `~~a~b~~` still strike.
 var All = extension.Set{
 	table.Table, strikethrough.Strikethrough, tasklist.TaskList, autolink.Autolink,
 	alert.Alert, footnote.Footnote, memos.Memos, rawhtml.RawHTML,

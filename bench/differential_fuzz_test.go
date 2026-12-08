@@ -961,8 +961,14 @@ func goldmarkTitleTrailingQuirk(src, mdflowHTML, goldmarkHTML string, mdflowPars
 	return normalizedOracleHTML(out) == rewritten
 }
 
-func goldmarkUnbalancedRefQuirk(src, mdflowHTML, _ string, mdflowParser *mdflow.Parser, oracle goldmark.Markdown) bool {
+func goldmarkUnbalancedRefQuirk(src, mdflowHTML, goldmarkHTML string, mdflowParser *mdflow.Parser, oracle goldmark.Markdown) bool {
 	if !strings.Contains(src, "]:") {
+		return false
+	}
+	// Goldmark's raw HTML for this bug does not still contain the reference
+	// marker: the line was dropped. A forged paragraph such as `<p>[a]:x</p>`
+	// still shows `]:` and is not this difference.
+	if strings.Contains(goldmarkHTML, "]:") {
 		return false
 	}
 	// The following line may be a setext underline (`[0]:(\n=`), so mdflow
@@ -1093,11 +1099,12 @@ func goldmarkSlashType1Quirk(src, mdflowHTML, _ string, mdflowParser *mdflow.Par
 }
 
 func htmlTagInsideParagraph(html, tag string) bool {
-	i := strings.Index(strings.ToLower(html), tag)
+	lower := strings.ToLower(html)
+	i := strings.Index(lower, strings.ToLower(tag))
 	if i < 0 {
 		return false
 	}
-	return strings.LastIndex(html[:i], "<p>") > strings.LastIndex(html[:i], "</p>")
+	return strings.LastIndex(lower[:i], "<p>") > strings.LastIndex(lower[:i], "</p>")
 }
 
 // goldmarkUnquotedAttrControl matches a byte goldmark rejects in an unquoted
@@ -2842,6 +2849,39 @@ func FuzzGoldmarkCommonMark(f *testing.F) {
 // harness replaces NUL with U+FFFD. The raw fuzzer bytes are a go-fuzz-headers
 // string; this is the markdown checkGoldmarkDiff actually compared.
 const gfmStrikethroughCrashHex = "efbfbd4006efbfbd7e0106efbfbd045befbfbd71efbfbdefbfbd06efbfbd0fefbfbd10efbfbd6060296060efbfbd29efbfbd40060f7e010660efbfbd255b5d0f5b"
+
+func TestGoldmarkUnbalancedRefQuirkUsesRawHTML(t *testing.T) {
+	data, err := os.ReadFile("testdata/goldmark-gfm-unbalanced-ref.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []goldmarkApprovedDiff
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("unbalanced-ref fixture is empty")
+	}
+	approved := loadApprovedGoldmarkDiffs(t, gfmApprovedDiffsPath)
+	for _, tc := range cases {
+		fuzzCompareProfile(t, tc.Markdown, mdflowGFMOracle, goldmarkGFMOracle, approved)
+		md := mdflowGFMOracle.HTML(tc.Markdown)
+		gm, panicked, err := renderGoldmarkOracle(goldmarkGFMOracle, tc.Markdown)
+		if panicked != nil || err != nil {
+			t.Fatal(panicked, err)
+		}
+		if strings.Contains(gm, "]:") {
+			t.Errorf("fixture %q: goldmark raw HTML still contains the reference marker: %q", tc.Markdown, gm)
+		}
+		if !goldmarkUnbalancedRefQuirk(tc.Markdown, md, gm, mdflowGFMOracle, goldmarkGFMOracle) {
+			t.Errorf("fixture %q was not recognised\nmdflow %q\ngoldmark %q", tc.Markdown, md, gm)
+		}
+	}
+	const forged = "<p>[a]:x</p>"
+	if goldmarkUnbalancedRefQuirk("[a]:x", forged, forged, mdflowGFMOracle, goldmarkGFMOracle) {
+		t.Fatal("forged <p>[a]:x</p> approved goldmarkUnbalancedRefQuirk")
+	}
+}
 
 func TestGoldmarkEmptyListBlockquoteQuirk(t *testing.T) {
 	approved := loadApprovedGoldmarkDiffs(t, commonMarkApprovedDiffsPath)

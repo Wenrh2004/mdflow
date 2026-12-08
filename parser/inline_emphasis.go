@@ -169,6 +169,15 @@ func (s *InlineState) pairEmphasis(opener, closer *delimiter) {
 	closer.count -= use
 	s.items[opener.item].delimiterLen = opener.count
 	s.items[closer.item].delimiterLen = closer.count
+	// A leftover extended delimiter is no longer the run that opted into a
+	// speculative close. `~~bold~` pairs one tilde and must not wrap the
+	// remaining '~' around the span it just closed.
+	if opener.tag != token.NoTag && opener.count > 0 {
+		opener.speculativeClose = false
+	}
+	if closer.tag != token.NoTag && closer.count > 0 {
+		closer.speculativeClose = false
+	}
 }
 
 // flattenNestedStrong applies the GFM 0.29 direct-parent rule after pairing

@@ -2,7 +2,6 @@ package table
 
 import (
 	"strings"
-	"unicode"
 
 	"github.com/Wenrh2004/mdflow/parser"
 	"github.com/Wenrh2004/mdflow/token"
@@ -35,7 +34,9 @@ func emitPositionedRow(s *parser.BlockState, row string, line int, aligns []toke
 	s.SetAccumulatorSlice(line, rowStart, len(row), nil)
 	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableRowTag})
 	cells := splitRow(nil, row)
-	visible := strings.TrimLeftFunc(row, unicode.IsSpace)
+	// Same trim as splitRow. Unicode spaces such as NBSP stay in the cell;
+	// skipping them here makes the cell search start past the bytes it looks for.
+	visible := strings.TrimLeft(row, " \t")
 	cursor := len(row) - len(visible)
 	if strings.HasPrefix(visible, "|") {
 		cursor++
