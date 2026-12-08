@@ -13,8 +13,13 @@ import (
 // candidate (`- - - … x`) used to rescan the remainder at every level, so time
 // grew with the square of the nesting depth. The test compares growth rather
 // than absolute time: quadrupling the input should roughly quadruple the work
-// (quadratic would be sixteen-fold), a ratio that survives slow machines.
-// Each size takes the fastest of three runs to shed scheduler noise.
+// (quadratic would be sixteen-fold). The threshold stays at 8, between those
+// two ratios.
+//
+// Both sizes use the same repeat count, chosen so the smaller input occupies
+// at least 50ms. A single parse of `_ _ … x` is only a few milliseconds, and
+// under coverage instrumentation one preemption on that short sample pushes a
+// linear ratio past 8. The fastest of three batches drops a stalled run.
 func TestNestedListMarkersAreLinear(t *testing.T) {
 	if testing.Short() {
 		t.Skip("allocates large documents")
@@ -23,20 +28,42 @@ func TestNestedListMarkersAreLinear(t *testing.T) {
 		t.Skip("the race detector's overhead does not scale linearly; ratios mean nothing under it")
 	}
 	md := mdflow.New()
-	fastest := func(src string) time.Duration {
+	repeats := func(src string) int {
+		reps := 1
+		for reps < 64 {
+			start := time.Now()
+			for range reps {
+				md.HTML(src)
+			}
+			if time.Since(start) >= 50*time.Millisecond {
+				return reps
+			}
+			reps *= 2
+		}
+		return reps
+	}
+	fastest := func(src string, reps int) time.Duration {
+		md.HTML(src)
 		best := time.Duration(1<<63 - 1)
 		for range 3 {
 			start := time.Now()
-			md.HTML(src)
+			for range reps {
+				md.HTML(src)
+			}
 			best = min(best, time.Since(start))
 		}
 		return best
 	}
 	const n = 20_000
 	for _, marker := range []string{"- ", "* ", "_ "} {
-		small := fastest(strings.Repeat(marker, n) + "x\n")
-		large := fastest(strings.Repeat(marker, 4*n) + "x\n")
-		if ratio := float64(large) / float64(small); ratio > 8 {
+		smallSrc := strings.Repeat(marker, n) + "x\n"
+		largeSrc := strings.Repeat(marker, 4*n) + "x\n"
+		reps := repeats(smallSrc)
+		small := fastest(smallSrc, reps)
+		large := fastest(largeSrc, reps)
+		ratio := float64(large) / float64(small)
+		t.Logf("%q: 4x the nesting took %.1fx the time (%v -> %v, %d repeats)", marker, ratio, small, large, reps)
+		if ratio > 8 {
 			t.Errorf("%q: 4x the nesting took %.1fx the time (%v -> %v); want linear growth", marker, ratio, small, large)
 		}
 	}
