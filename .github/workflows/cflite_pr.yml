@@ -36,10 +36,12 @@ jobs:
       CFL_STORAGE_REPO_URL: "${{ secrets.PERSONAL_ACCESS_TOKEN != '' && format('https://{0}@github.com/{1}/{2}.git', secrets.PERSONAL_ACCESS_TOKEN, github.repository_owner, vars.CFL_STORAGE_REPO || 'mdflow-corpus') || '' }}"
     steps:
       # Leave CFL_EXTRA_SKIP_GOLDMARK unset. This gate builds the core, all,
-      # and both Goldmark differentials. 60 seconds per target is the budget
-      # that already fit the non-differential set; two extra targets add
-      # about two minutes. keep-unaffected-fuzz-targets stays on so coverage
-      # from the storage repo cannot drop fuzz_goldmark_gfm.
+      # and both Goldmark differentials. fuzz-seconds is the total budget
+      # ClusterFuzzLite splits across those targets. keep-unaffected-fuzz-targets
+      # stays on so coverage from the storage repo cannot drop fuzz_goldmark_gfm.
+      # The 2026-12-08 run of this workflow finished in about three minutes,
+      # so both differentials stay. If a later run approaches the job timeout,
+      # drop fuzz_goldmark_commonmark first.
       - name: Build fuzzers
         uses: google/clusterfuzzlite/actions/build_fuzzers@v1
         with:

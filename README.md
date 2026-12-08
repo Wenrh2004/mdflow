@@ -722,7 +722,8 @@ branch `main` (`corpus/<fuzz_target>/`), overridable with the repository
 variable `CFL_STORAGE_REPO`. Batch and prune authenticate with the repository
 secret `PERSONAL_ACCESS_TOKEN`. A path-filtered PR run builds the core, `all`,
 and both Goldmark differentials (`fuzz_goldmark_commonmark`,
-`fuzz_goldmark_gfm`) and fuzzes each target for 60 seconds. That PR run reads
+`fuzz_goldmark_gfm`). `fuzz-seconds: 60` is the total budget for that run;
+ClusterFuzzLite splits it across the targets. That PR run reads
 the storage repo when the token is set, and uses the Actions cache when it is
 not (fork pull requests, or before the secret exists). Batch runs from the
 weekly schedule and `workflow_dispatch`. Ordinary PR CI still uses the existing
