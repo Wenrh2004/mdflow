@@ -28,16 +28,28 @@ concurrency:
 jobs:
   fuzz:
     runs-on: ubuntu-latest
+    # Code-change runs download the durable corpus when the token is set.
+    # Fork pull requests and an unconfigured repository leave the URL empty,
+    # and ClusterFuzzLite then uses the Actions cache for that run. Batch
+    # and prune always pass a URL so a missing secret fails the clone.
+    env:
+      CFL_STORAGE_REPO_URL: "${{ secrets.PERSONAL_ACCESS_TOKEN != '' && format('https://{0}@github.com/{1}/{2}.git', secrets.PERSONAL_ACCESS_TOKEN, github.repository_owner, vars.CFL_STORAGE_REPO || 'mdflow-corpus') || '' }}"
     steps:
+      # Leave CFL_EXTRA_SKIP_GOLDMARK unset. This gate builds the core, all,
+      # and both Goldmark differentials. 60 seconds per target is the budget
+      # that already fit the non-differential set; two extra targets add
+      # about two minutes. keep-unaffected-fuzz-targets stays on so coverage
+      # from the storage repo cannot drop fuzz_goldmark_gfm.
       - name: Build fuzzers
         uses: google/clusterfuzzlite/actions/build_fuzzers@v1
-        env:
-          CFL_EXTRA_SKIP_GOLDMARK: '1'
         with:
           language: go
           sanitizer: address
           github-token: ${{ secrets.GITHUB_TOKEN }}
           keep-unaffected-fuzz-targets: true
+          storage-repo: ${{ env.CFL_STORAGE_REPO_URL }}
+          storage-repo-branch: main
+          storage-repo-branch-coverage: gh-pages
       - name: Run fuzzers
         uses: google/clusterfuzzlite/actions/run_fuzzers@v1
         with:
@@ -46,3 +58,6 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           fuzz-seconds: 60
           mode: code-change
+          storage-repo: ${{ env.CFL_STORAGE_REPO_URL }}
+          storage-repo-branch: main
+          storage-repo-branch-coverage: gh-pages

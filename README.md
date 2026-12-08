@@ -716,10 +716,17 @@ in `bench/testdata/`. Run `make cmark-gfm-compare` locally with CMake and a C
 compiler to generate `cmark-gfm-report/`.
 
 ClusterFuzzLite configuration lives in [`.clusterfuzzlite/`](.clusterfuzzlite/)
-and the `cflite_*` GitHub Actions workflows. The nightly batch run includes the
-Goldmark differential targets. A path-filtered ClusterFuzzLite PR run exercises
-the core and `all` targets. Ordinary PR CI still uses the existing Go fuzz job
-with 20 seconds per target, the same budget as `make fuzz`.
+and the `cflite_*` GitHub Actions workflows. The weekly batch (Sunday 17:00 UTC)
+and the daily prune share one git storage repo, `<owner>/mdflow-corpus` on
+branch `main` (`corpus/<fuzz_target>/`), overridable with the repository
+variable `CFL_STORAGE_REPO`. Batch and prune authenticate with the repository
+secret `PERSONAL_ACCESS_TOKEN`. A path-filtered PR run builds the core, `all`,
+and both Goldmark differentials (`fuzz_goldmark_commonmark`,
+`fuzz_goldmark_gfm`) and fuzzes each target for 60 seconds. That PR run reads
+the storage repo when the token is set, and uses the Actions cache when it is
+not (fork pull requests, or before the secret exists). Batch runs from the
+weekly schedule and `workflow_dispatch`. Ordinary PR CI still uses the existing
+Go fuzz job with 20 seconds per target, the same budget as `make fuzz`.
 
 The suite pins the properties the design claims: chunked streaming is
 byte-identical to batch parsing at every chunk size; a middleware chain and the

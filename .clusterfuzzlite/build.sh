@@ -56,7 +56,9 @@ build_module . \
 build_module all FuzzAllProfiles fuzz_all_profiles
 
 # ClusterFuzzLite forwards CFL_EXTRA_* variables to the builder container.
-# Reserve the differential targets for batch fuzzing and corpus pruning.
+# PR, batch, and prune leave CFL_EXTRA_SKIP_GOLDMARK unset so both Goldmark
+# differentials are built. Set it to 1 only for a manual run that must omit
+# fuzz_goldmark_commonmark and fuzz_goldmark_gfm.
 if [[ ${CFL_EXTRA_SKIP_GOLDMARK:-0} != 1 ]]; then
   # Keep the fixture tree under $OUT so it follows the binaries when the
   # build check or runner relocates them.
