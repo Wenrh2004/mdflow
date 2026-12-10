@@ -48,6 +48,81 @@ jobs:
         working-directory: ${{ matrix.module }}
         run: go test -count=1 -run 'Linear' ./...
 
+  # Windows covers CRLF parsing and OS path handling. Git for Windows defaults
+  # core.autocrlf to true, which would rewrite fixture bytes before tests run.
+  # Tests that build \r\n inputs cover CRLF parsing, so this job keeps the
+  # committed line endings and exercises Windows paths. The race detector needs
+  # a C compiler here and already runs on Linux.
+  test-windows:
+    name: test (windows)
+    needs: modules
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.modules.outputs.dirs) }}
+    steps:
+      - name: keep committed line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --show-origin --get core.autocrlf
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+      - name: build & vet
+        working-directory: ${{ matrix.module }}
+        run: |
+          test "$(go env GOOS)" = "windows"
+          go build ./...
+          go vet ./...
+      - name: test (cover)
+        working-directory: ${{ matrix.module }}
+        run: go test -cover -skip 'Linear' ./...
+      # Same growth-ratio guards as the Linux job, run once. The cover step
+      # skips them so a timing-sensitive guard is not executed twice.
+      - name: complexity guards
+        working-directory: ${{ matrix.module }}
+        run: go test -count=1 -run 'Linear' ./...
+
+  # linux/386 catches int overflow that amd64 hides. The race detector does not
+  # support 386. CGO stays off so the pure-Go test binaries run on this amd64
+  # runner; they do not need a 32-bit C toolchain.
+  test-386:
+    name: test (386)
+    needs: modules
+    runs-on: ubuntu-latest
+    env:
+      GOARCH: "386"
+      CGO_ENABLED: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(needs.modules.outputs.dirs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.0'
+      - name: build & vet
+        working-directory: ${{ matrix.module }}
+        run: |
+          test "$(go env GOARCH)" = "386"
+          test "$(go env CGO_ENABLED)" = "0"
+          go build ./...
+          go vet ./...
+      - name: test (cover)
+        working-directory: ${{ matrix.module }}
+        run: go test -cover -skip 'Linear' ./...
+      # Same growth-ratio guards as the Linux job, run once. The cover step
+      # skips them so a timing-sensitive guard is not executed twice.
+      - name: complexity guards
+        working-directory: ${{ matrix.module }}
+        run: go test -count=1 -run 'Linear' ./...
+
   coverage:
     runs-on: ubuntu-latest
     steps:
