@@ -2,7 +2,8 @@ name: ClusterFuzzLite batch fuzzing
 
 on:
   schedule:
-    - cron: '0 17 * * *'
+    # Sunday 17:00 UTC. Manual runs use workflow_dispatch.
+    - cron: '0 17 * * 0'
   workflow_dispatch:
 
 permissions: read-all
@@ -10,6 +11,13 @@ permissions: read-all
 jobs:
   fuzz:
     runs-on: ubuntu-latest
+    # Always set the URL, including when PERSONAL_ACCESS_TOKEN is empty, so
+    # the clone fails instead of storing the corpus only in the Actions cache.
+    # Default repo: <owner>/mdflow-corpus. Override the name with the
+    # repository variable CFL_STORAGE_REPO. Branch main holds
+    # corpus/<fuzz_target>/; gh-pages is the coverage branch.
+    env:
+      CFL_STORAGE_REPO_URL: "${{ format('https://{0}@github.com/{1}/{2}.git', secrets.PERSONAL_ACCESS_TOKEN, github.repository_owner, vars.CFL_STORAGE_REPO || 'mdflow-corpus') }}"
     steps:
       - name: Build fuzzers
         uses: google/clusterfuzzlite/actions/build_fuzzers@v1
@@ -18,6 +26,9 @@ jobs:
           sanitizer: address
           github-token: ${{ secrets.GITHUB_TOKEN }}
           keep-unaffected-fuzz-targets: true
+          storage-repo: ${{ env.CFL_STORAGE_REPO_URL }}
+          storage-repo-branch: main
+          storage-repo-branch-coverage: gh-pages
       - name: Run fuzzers
         uses: google/clusterfuzzlite/actions/run_fuzzers@v1
         with:
@@ -26,3 +37,6 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           fuzz-seconds: 1200
           mode: batch
+          storage-repo: ${{ env.CFL_STORAGE_REPO_URL }}
+          storage-repo-branch: main
+          storage-repo-branch-coverage: gh-pages
