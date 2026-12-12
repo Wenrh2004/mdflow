@@ -1,12 +1,14 @@
 package autolink_test
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension/autolink"
 	"github.com/Wenrh2004/mdflow/parser"
+	"github.com/Wenrh2004/mdflow/token"
 )
 
 func TestOfficialGFMAutolinkExamples(t *testing.T) {
@@ -187,6 +189,97 @@ func TestEmailAutolinkLiteralsAndLinkLabels(t *testing.T) {
 	})
 }
 
+func TestSlowPathWithoutAtDoesNotAllocateEmailMemo(t *testing.T) {
+	with := parser.New()
+	autolink.Syntax(with)
+	without := parser.New()
+	// '*' is a real emphasis trigger, so both parses take the slow scanner.
+	// The leaf has no '@', so the email memo must not be allocated.
+	const src = "* plain prose without an address."
+	// sync.Pool drops cached states at random under the race detector, so a
+	// single AllocsPerRun average moves. The minimum over repeated parses is
+	// stable: a pool hit still allocates newAtScanMemo on the regressed path,
+	// and allocates nothing extra once that memo is gone.
+	for i := 0; i < 32; i++ {
+		autolinkTokenSink = with.Inline().Parse(src)
+		if len(autolinkTokenSink) == 0 {
+			t.Fatal("parse produced no tokens")
+		}
+		autolinkTokenSink = without.Inline().Parse(src)
+	}
+	minExtra := ^uint64(0)
+	for trial := 0; trial < 40; trial++ {
+		withMallocs := mallocs(func() { autolinkTokenSink = with.Inline().Parse(src) })
+		withoutMallocs := mallocs(func() { autolinkTokenSink = without.Inline().Parse(src) })
+		extra := uint64(0)
+		if withMallocs > withoutMallocs {
+			extra = withMallocs - withoutMallocs
+		}
+		if extra < minExtra {
+			minExtra = extra
+		}
+	}
+	t.Logf("min extra mallocs with autolink and no '@': %d", minExtra)
+	if minExtra > 0 {
+		t.Fatalf("autolink allocated %d extra time(s) on a leaf that cannot contain an email", minExtra)
+	}
+	if len(autolinkTokenSink) == 0 {
+		t.Fatal("parse produced no tokens")
+	}
+}
+
+var autolinkTokenSink []token.Inline
+
+func mallocs(f func()) uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	before := m.Mallocs
+	f()
+	runtime.ReadMemStats(&m)
+	return m.Mallocs - before
+}
+
+func TestLetterRunWithoutAtUsesFastPath(t *testing.T) {
+	rules := parser.New()
+	autolink.Syntax(rules)
+	_, work := rules.Inline().ParseWork("Plain prose, with commas and digits 123.")
+	if work != 0 {
+		t.Fatalf("work = %d, want 0 on the no-markup fast path", work)
+	}
+}
+
+func TestAutolinkInsideUnmarkedProse(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(autolink.Autolink))
+	core := mdflow.New()
+	plain := "Plain prose, with commas, periods, and the digits 123. Nothing to link.\n"
+	if got, want := p.HTML(plain), core.HTML(plain); got != want {
+		t.Fatalf("plain prose\n got: %q\nwant: %q", got, want)
+	}
+	cases := []struct{ in, want string }{
+		{
+			"Mail user.name+tag@example.com today.\n",
+			"<p>Mail <a href=\"mailto:user.name+tag@example.com\">user.name+tag@example.com</a> today.</p>\n",
+		},
+		{
+			"Read https://example.com/docs and also WWW is not a link.\n",
+			"<p>Read <a href=\"https://example.com/docs\">https://example.com/docs</a> and also WWW is not a link.</p>\n",
+		},
+		{
+			"See www.example.com/a for notes.\n",
+			"<p>See <a href=\"http://www.example.com/a\">www.example.com/a</a> for notes.</p>\n",
+		},
+		{
+			"Anonymous FTP is at FTP://files.example.com/pub.\n",
+			"<p>Anonymous FTP is at <a href=\"FTP://files.example.com/pub\">FTP://files.example.com/pub</a>.</p>\n",
+		},
+	}
+	for _, tc := range cases {
+		if got := p.HTML(tc.in); got != tc.want {
+			t.Errorf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestEmailScanStaysLinear(t *testing.T) {
 	rules := parser.New()
 	autolink.Syntax(rules)
@@ -194,7 +287,9 @@ func TestEmailScanStaysLinear(t *testing.T) {
 
 	var base int
 	for _, scale := range []int{1, 2, 4} {
-		src := strings.Repeat("a", 8192*scale)
+		// '*' is an ordinary emphasis trigger, so the leaf stays on the slow
+		// scanner. The letter run has no '@'.
+		src := "* " + strings.Repeat("a", 8192*scale)
 		_, work := inline.ParseWork(src)
 		if work <= 0 {
 			t.Fatalf("scale %d: no work reported", scale)
