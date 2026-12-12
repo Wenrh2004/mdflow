@@ -1,8 +1,11 @@
 name: Release
 
-# Runs when a root version tag is pushed (scripts/release.sh pushes the root tag
-# together with every nested module's tag). It proves the release is consumable
-# the way users consume it: from a fresh module, with no go.work and no replace.
+# Runs when a root version tag is pushed. scripts/release.sh pushes the nested
+# module tags first, checks that each one is on the remote and points at the
+# release commit, then pushes the root tag on its own. Pushing the root tag
+# together with every nested module tag would not emit a tag push event, so
+# this workflow would not start. The job proves the release is consumable the
+# way users consume it: from a fresh module, with no go.work and no replace.
 on:
   push:
     tags: ['v*']
@@ -44,5 +47,40 @@ jobs:
           }
           GO
           go get "github.com/Wenrh2004/mdflow@$VERSION" "github.com/Wenrh2004/mdflow/all@$VERSION"
+          go mod tidy
+          go run .
+      # all does not depend on extension/cjk, so the step above stays green when
+      # that module was never published. This consumer imports cjk directly.
+      # Expected HTML matches extension/cjk TestProfiles (friendly / emphasis).
+      - name: install extension/cjk from a fresh consumer
+        env:
+          GOWORK: 'off'
+          GOPROXY: direct
+          GONOSUMDB: github.com/Wenrh2004/mdflow
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir cjk-consumer && cd cjk-consumer
+          go mod init example.com/cjk-consumer
+          cat > main.go <<'GO'
+          package main
+
+          import (
+          	"fmt"
+          	"os"
+
+          	"github.com/Wenrh2004/mdflow"
+          	"github.com/Wenrh2004/mdflow/extension/cjk"
+          )
+
+          func main() {
+          	got := mdflow.New(mdflow.WithExtensions(cjk.Friendly)).HTML("**注意：**这是重点")
+          	const want = "<p><strong>注意：</strong>这是重点</p>\n"
+          	if got != want {
+          		fmt.Fprintf(os.Stderr, "cjk HTML = %q, want %q\n", got, want)
+          		os.Exit(1)
+          	}
+          }
+          GO
+          go get "github.com/Wenrh2004/mdflow/extension/cjk@$VERSION"
           go mod tidy
           go run .
