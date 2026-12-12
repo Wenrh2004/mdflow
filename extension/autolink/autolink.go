@@ -40,7 +40,19 @@ type atScanMemo struct {
 	deadUntil int // exclusive end of the invalid domain after deadAt
 }
 
+// noAtInLeaf is the shared memo for a leaf that contains no '@'. Inline memos
+// are dropped when a pooled state is acquired, so allocating a fresh memo
+// before knowing the leaf can hold an email costs one object per paragraph.
+// This value is never mutated: noAtFrom == 0 makes every offset a confirmed
+// miss, and CloneInlineMemo returns the same pointer.
+var noAtInLeaf = &atScanMemo{nextAt: -1, from: -1, noAtFrom: 0, deadAt: -1, deadUntil: -1}
+
+func noAtInLeafMemo() parser.InlineMemo { return noAtInLeaf }
+
 func (m *atScanMemo) CloneInlineMemo() parser.InlineMemo {
+	if m == noAtInLeaf {
+		return noAtInLeaf
+	}
 	clone := *m
 	return &clone
 }
@@ -53,6 +65,14 @@ type literalRule struct{}
 
 func (literalRule) Name() string     { return "gfm-autolink" }
 func (literalRule) Triggers() []byte { return literalTriggers }
+
+// MightMatch keeps letters, digits, and . _ + - from disabling the no-markup
+// fast path. A real autolink still contains '@', the literal "www.", or "://".
+func (literalRule) MightMatch(src string) bool {
+	return strings.IndexByte(src, '@') >= 0 ||
+		strings.Contains(src, "www.") ||
+		strings.Contains(src, "://")
+}
 
 func (literalRule) Match(s *parser.InlineState) bool {
 	src, i := s.Src(), s.Pos()
@@ -277,7 +297,10 @@ func emailLen(s *parser.InlineState, src string, i int) int {
 	if i >= len(src) || !isLocalPartChar(src[i]) {
 		return 0
 	}
-	memo := s.Memo(atScanTag, newAtScanMemo).(*atScanMemo)
+	memo := atMemo(s, src, i)
+	if memo == nil {
+		return 0
+	}
 	at, ok := nextAt(s, memo, src, i)
 	if !ok {
 		return 0
@@ -311,7 +334,31 @@ func emailLen(s *parser.InlineState, src string, i int) int {
 	return end - i
 }
 
+// atMemo returns the leaf's '@' cache. A leaf with no '@' at or after i is
+// recorded with noAtInLeaf and reported as nil, so the cache object is not
+// allocated. The scan that proves the absence is counted once.
+func atMemo(s *parser.InlineState, src string, i int) *atScanMemo {
+	raw := s.Memo(atScanTag, nil)
+	if raw == noAtInLeaf {
+		s.AddWork(1)
+		return nil
+	}
+	if raw != nil {
+		return raw.(*atScanMemo)
+	}
+	if strings.IndexByte(src[i:], '@') < 0 {
+		s.AddWork(len(src) - i)
+		s.Memo(atScanTag, noAtInLeafMemo)
+		return nil
+	}
+	return s.Memo(atScanTag, newAtScanMemo).(*atScanMemo)
+}
+
 func nextAt(s *parser.InlineState, memo *atScanMemo, src string, from int) (int, bool) {
+	if memo == noAtInLeaf {
+		s.AddWork(1)
+		return 0, false
+	}
 	if memo.noAtFrom >= 0 && from >= memo.noAtFrom {
 		s.AddWork(1)
 		return 0, false
