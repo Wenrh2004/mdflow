@@ -77,7 +77,7 @@ func (p *Parser) writeBlock(w renderer.Writer, ev token.BlockEvent, inlines []to
 	}
 	out := w
 	if ids != nil && ev.Leaf.Node == token.Heading {
-		out = &headingAnchorWriter{Writer: w, id: ids.ID(headingInlineText(inlines))}
+		out = &headingAnchorWriter{Writer: w, id: p.headingID(ids, headingInlineText(inlines))}
 	}
 	p.cfg.Renderer.RenderLeaf(out, ev.Leaf, inlines)
 }

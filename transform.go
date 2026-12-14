@@ -2,11 +2,11 @@ package mdflow
 
 import (
 	"iter"
-	"maps"
 	"strconv"
 	"strings"
 
 	"github.com/Wenrh2004/mdflow/iterx"
+	"github.com/Wenrh2004/mdflow/renderer"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -191,12 +191,24 @@ func Slugify(s string) string {
 // makes heading anchors safe on a shared [Parser].
 type Slugger struct {
 	seen map[string]int
+	// A synchronous preview reads the committed map and writes only its own
+	// delta. It cannot outlive the call or be used concurrently with Feed.
+	committed map[string]int
 }
 
 // ID returns the fragment for text and records it. Later calls on the same
 // Slugger will not return it again.
-func (s *Slugger) ID(text string) string {
+func (s *Slugger) ID(text string) string { return s.issue(Slugify(text)) }
+
+func (p *Parser) headingID(ids *Slugger, text string) string {
 	base := Slugify(text)
+	if h, ok := p.cfg.Renderer.(renderer.HeadingSlugPolicy); ok {
+		base = h.HeadingSlug(base)
+	}
+	return ids.issue(base)
+}
+
+func (s *Slugger) issue(base string) string {
 	if base == "" {
 		base = "section"
 	}
@@ -204,24 +216,26 @@ func (s *Slugger) ID(text string) string {
 		s.seen = make(map[string]int)
 	}
 	slug := base
-	for {
-		if _, taken := s.seen[slug]; !taken {
-			break
+	if next, taken := s.lookup(base); taken {
+		for {
+			next++
+			slug = base + "-" + strconv.Itoa(next)
+			if _, used := s.lookup(slug); !used {
+				s.seen[base] = next
+				break
+			}
 		}
-		s.seen[base]++
-		slug = base + "-" + strconv.Itoa(s.seen[base])
 	}
 	s.seen[slug] = 0
 	return slug
 }
 
-// clone copies the issued fragments so a provisional render can continue the
-// sequence without advancing the committed document.
-func (s *Slugger) clone() Slugger {
-	if s == nil || len(s.seen) == 0 {
-		return Slugger{}
+func (s *Slugger) lookup(slug string) (int, bool) {
+	n, ok := s.seen[slug]
+	if !ok && s.committed != nil {
+		n, ok = s.committed[slug]
 	}
-	seen := make(map[string]int, len(s.seen))
-	maps.Copy(seen, s.seen)
-	return Slugger{seen: seen}
+	return n, ok
 }
+
+func (s *Slugger) preview() Slugger { return Slugger{committed: s.seen} }

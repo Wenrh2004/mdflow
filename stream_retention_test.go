@@ -52,3 +52,15 @@ func TestOpenStreamDropsCommittedOutputScratch(t *testing.T) {
 		t.Fatalf("later reuse mutated the returned delta: got %q want %q", first, want)
 	}
 }
+
+func TestClosedStreamsDropHeadingState(t *testing.T) {
+	s := New(WithHeadingIDs()).PatchStream()
+	s.Feed("# Intro\n# Intro\n")
+	if s.ids.seen == nil || s.stream.ids.seen == nil {
+		t.Fatal("missing committed headings")
+	}
+	s.Finish()
+	if s.ids.seen != nil || s.stream.ids.seen != nil {
+		t.Fatal("closed streams retained heading fragments")
+	}
+}

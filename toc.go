@@ -6,10 +6,10 @@ import (
 	"github.com/Wenrh2004/mdflow/token"
 )
 
-// TOC folds headings into a nested list of fragment links. Each href is the
-// de-duplicated [Slugify] id of that heading's text, in document order — the
-// same id [Heading.ID] carries and the same id [WithHeadingIDs] writes on the
-// heading. An empty slice folds to an empty string.
+// TOC folds headings into a nested list of fragment links. It preserves each
+// supplied [Heading.ID], even in a filtered or reordered outline. Only missing
+// fragments are generated, avoiding all supplied ids. An empty slice folds to
+// an empty string.
 //
 // Levels that the outline skips still produce valid HTML: the missing level
 // is an item with no link, wrapping the deeper list. Heading text is escaped
@@ -28,7 +28,19 @@ func TOC(headings []Heading) string {
 		} else if lvl > 6 {
 			lvl = 6
 		}
-		id := ids.ID(h.Text)
+		id := h.ID
+		if id == "" {
+			// The common case (all ids supplied by Headings) needs no map.
+			if ids.seen == nil {
+				ids.seen = make(map[string]int, len(headings))
+				for _, entry := range headings {
+					if entry.ID != "" {
+						ids.seen[entry.ID] = 0
+					}
+				}
+			}
+			id = ids.ID(h.Text)
+		}
 		switch {
 		case depth == 0 || lvl > depth:
 			for depth < lvl {

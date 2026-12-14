@@ -38,7 +38,7 @@ type Stream struct {
 
 	speculativeTail    bool
 	sealUndefinedAfter int // streaming seal-undefined policy; 0 keeps strict
-	patchObserver      func(token.BlockEvent, []token.Inline)
+	patches            *PatchStream
 
 	// provCache memoises the rendered bytes of each event Provisional emits,
 	// keyed by emit position and a structural signature. While a list holds its
@@ -275,7 +275,7 @@ func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 	var b strings.Builder
 	var ids *Slugger
 	if s.p.headingIDs {
-		cloned := s.ids.clone()
+		cloned := s.ids.preview()
 		ids = &cloned
 	}
 	idx := 0
@@ -295,7 +295,7 @@ func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 			// The cached bytes already contain this heading's id. Advance the
 			// clone so the next heading still receives the following suffix.
 			if ids != nil && ev.Type == token.LeafBlock && ev.Leaf.Node == token.Heading {
-				ids.ID(headingInlineText(inlines))
+				s.p.headingID(ids, headingInlineText(inlines))
 			}
 			b.WriteString(s.provCache[idx].bytes)
 			idx++
@@ -353,6 +353,7 @@ func (s *Stream) Finish() string {
 	s.provRefs = 0
 	s.provEpoch = 0
 	s.commitEpoch = 0
+	s.ids = Slugger{}
 	return result
 }
 
@@ -380,9 +381,14 @@ func (s *Stream) emit(ev token.BlockEvent, inlines []token.Inline) bool {
 	if s.p.headingIDs {
 		ids = &s.ids
 	}
+	start := s.out.Len()
 	s.p.writeBlock(&s.out, ev, inlines, ids)
-	if s.patchObserver != nil {
-		s.patchObserver(ev, inlines)
+	if ps := s.patches; ps != nil {
+		if ps.rendered {
+			ps.consumeRendered(ev, s.out.String()[start:])
+		} else {
+			ps.consume(ev, inlines)
+		}
 	}
 	s.commitEpoch++ // the committed base moved; Provisional's cache must not span it
 	return true

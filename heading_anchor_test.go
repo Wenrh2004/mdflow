@@ -11,6 +11,7 @@ import (
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension"
 	"github.com/Wenrh2004/mdflow/renderer"
+	"github.com/Wenrh2004/mdflow/renderer/html"
 	"github.com/Wenrh2004/mdflow/renderer/text"
 	"github.com/Wenrh2004/mdflow/token"
 )
@@ -243,4 +244,84 @@ func TestOverrideLeafReportsCapability(t *testing.T) {
 	if got, want := plain.HTML("# Hi\n"), "Hi\n\n"; got != want {
 		t.Fatalf("text renderer with the option: got %q want %q", got, want)
 	}
+}
+
+func TestTOCKeepsSuppliedFragments(t *testing.T) {
+	heads := mdflow.New().Headings("# Intro\n# Intro\n")
+	if got := mdflow.TOC(heads[1:]); !strings.Contains(got, `href="#intro-1"`) {
+		t.Fatalf("filtered TOC relinked the second heading: %s", got)
+	}
+	got := mdflow.TOC([]mdflow.Heading{
+		{Level: 1, Text: "Intro"},
+		{Level: 1, Text: "Other", ID: "intro"},
+		{Level: 1, Text: "Intro", ID: "intro-1"},
+		{Level: 1, Text: "Final", ID: `a&"b`},
+	})
+	for _, id := range []string{"intro-2", "intro", "intro-1", "a&amp;&quot;b"} {
+		if strings.Count(got, `href="#`+id+`"`) != 1 {
+			t.Errorf("missing or duplicate %q in %s", id, got)
+		}
+	}
+}
+
+func TestHeadingPreviewDoesNotConsumeSuffixes(t *testing.T) {
+	p := mdflow.New(mdflow.WithHeadingIDs())
+	checkPatches(t, p, "# A\n# A-1\n# A\n- # A\n- # A\n\n# A\n", 1)
+}
+
+func TestPatchUsesLeafOverrides(t *testing.T) {
+	p := mdflow.New(mdflow.WithHeadingIDs()).WithExtensions(extension.Capability{
+		Name: "replace-leaves",
+		Output: func(r renderer.Renderer) {
+			for _, node := range []token.Node{token.CodeBlock, token.Heading, token.Paragraph, token.ThematicBreak} {
+				renderer.OverrideLeaf(r, node, func(w renderer.Writer, l token.Leaf, inlines []token.Inline, rr renderer.Renderer) {
+					w.WriteString("[" + l.Node.String())
+					if id, ok := w.(renderer.HeadingID); ok {
+						w.WriteString(":" + id.HeadingID())
+					}
+					w.WriteString("]")
+					rr.RenderInlines(w, inlines)
+				})
+			}
+		},
+	})
+	for _, src := range []string{
+		"Title here\n---\n\n# Title here\n", "~~~go\nraw\ntext\n~~~\n",
+		"- a b\n  - second\n\n  other\n- x\n", "> ### A\n>\n> ---\n",
+	} {
+		for _, size := range []int{1, 4, len(src)} {
+			checkPatches(t, p, src, size)
+		}
+	}
+}
+
+func BenchmarkHeadingPreview(b *testing.B) {
+	p := mdflow.New(mdflow.WithHeadingIDs())
+	s := p.Stream()
+	for i := range 5000 {
+		s.Feed("# H" + strconv.Itoa(i) + "\n")
+	}
+	s.Feed("# H0")
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = s.Provisional()
+	}
+	s.Finish()
+}
+
+type wrappedHTML struct{ *html.Renderer }
+
+func (h *wrappedHTML) Clone() renderer.Renderer {
+	return &wrappedHTML{h.Renderer.Clone().(*html.Renderer)}
+}
+
+func TestPatchUsesRendererOutputForTextOverrides(t *testing.T) {
+	h := html.NewRenderer()
+	h.OverrideNode(token.Text, func(w renderer.Writer, _ token.Inline) { w.WriteString("!") })
+	p := mdflow.New(mdflow.WithRenderer(h))
+	checkPatches(t, p, "abc def\n\n", 4)
+	checkPatches(t, p, "\n- abc def\n- xyz\n", 1)
+	wrapped := &wrappedHTML{html.NewRenderer()}
+	wrapped.OverrideLeaf(token.Paragraph, func(w renderer.Writer, _ token.Leaf, _ []token.Inline, _ renderer.Renderer) { w.WriteString("boxed") })
+	checkPatches(t, mdflow.New(mdflow.WithRenderer(wrapped)), "x\n\n", 1)
 }

@@ -117,6 +117,14 @@ type (
 		HeadingAnchorsEnabled() bool
 	}
 
+	// HeadingSlugPolicy lets extensions keep generated fragments clear of
+	// their own HTML ids. Filters run before document-local de-duplication.
+	// Register them during construction, and make each safe for concurrent use.
+	HeadingSlugPolicy interface {
+		AddHeadingSlugFilter(func(string) string)
+		HeadingSlug(base string) string
+	}
+
 	// HeadingID is a [Writer] that carries the fragment for the heading
 	// currently being rendered. An empty string means the heading has no anchor.
 	HeadingID interface {

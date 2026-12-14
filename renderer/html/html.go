@@ -53,7 +53,8 @@ type Renderer struct {
 	// implements [renderer.HeadingID]. It is off by default so output stays
 	// byte-for-byte CommonMark. mdflow.WithHeadingIDs turns it on and supplies
 	// the fragments.
-	HeadingAnchors bool
+	HeadingAnchors     bool
+	headingSlugFilters []func(string) string
 }
 
 // NewRenderer builds the default HTML renderer.
@@ -91,6 +92,25 @@ func (h *Renderer) OverrideLeaf(node token.Node, fn renderer.LeafRenderFunc) {
 		h.leafOverrides = make(map[token.Node]renderer.LeafRenderFunc)
 	}
 	h.leafOverrides[node] = fn
+}
+
+// AllowsIncrementalBlocks reports whether the patch protocol can supply
+// built-in block wrappers and append plain words before the leaf closes.
+func (h *Renderer) AllowsIncrementalBlocks() bool {
+	return len(h.leafOverrides) == 0 && h.overrides[token.Text] == nil
+}
+
+// AddHeadingSlugFilter implements [renderer.HeadingSlugPolicy].
+func (h *Renderer) AddHeadingSlugFilter(fn func(string) string) {
+	h.headingSlugFilters = append(h.headingSlugFilters, fn)
+}
+
+// HeadingSlug applies extension policies in registration order.
+func (h *Renderer) HeadingSlug(base string) string {
+	for _, filter := range h.headingSlugFilters {
+		base = filter(base)
+	}
+	return base
 }
 
 // HeadingAnchorsEnabled implements [renderer.HeadingAnchors].
@@ -139,15 +159,16 @@ func put[T any](s []T, tag token.Tag, v T) []T {
 // without the original seeing them. It implements [renderer.Cloner].
 func (h *Renderer) Clone() renderer.Renderer {
 	out := &Renderer{
-		overrides:      make(map[token.Node]renderer.InlineRenderFunc, len(h.overrides)),
-		leafOverrides:  make(map[token.Node]renderer.LeafRenderFunc, len(h.leafOverrides)),
-		custom:         slices.Clone(h.custom),
-		customLeaf:     slices.Clone(h.customLeaf),
-		customCont:     slices.Clone(h.customCont),
-		XHTML:          h.XHTML,
-		SafeLinks:      h.SafeLinks,
-		URLPolicy:      h.URLPolicy,
-		HeadingAnchors: h.HeadingAnchors,
+		overrides:          make(map[token.Node]renderer.InlineRenderFunc, len(h.overrides)),
+		leafOverrides:      make(map[token.Node]renderer.LeafRenderFunc, len(h.leafOverrides)),
+		custom:             slices.Clone(h.custom),
+		customLeaf:         slices.Clone(h.customLeaf),
+		customCont:         slices.Clone(h.customCont),
+		XHTML:              h.XHTML,
+		SafeLinks:          h.SafeLinks,
+		URLPolicy:          h.URLPolicy,
+		HeadingAnchors:     h.HeadingAnchors,
+		headingSlugFilters: slices.Clone(h.headingSlugFilters),
 	}
 	maps.Copy(out.overrides, h.overrides)
 	maps.Copy(out.leafOverrides, h.leafOverrides)

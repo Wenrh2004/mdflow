@@ -65,7 +65,7 @@ func (p *Parser) TextContext(ctx context.Context, src string) (string, error) {
 
 // HeadingsContext is [Parser.Headings] with cancellation.
 func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, error) {
-	out := collectHeadings(p.EventsContext(ctx, src))
+	out := p.collectHeadings(p.EventsContext(ctx, src))
 	return out, ctx.Err()
 }
 

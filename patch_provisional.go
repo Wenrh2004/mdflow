@@ -100,13 +100,16 @@ func (s *PatchStream) Provisional() []Patch {
 	if s.stream.closed {
 		return nil
 	}
+	if s.rendered {
+		return []Patch{{Op: PatchOpReplaceTail, HTML: s.stream.Provisional()}}
+	}
 	events, offset, suppressed := s.snapshot()
 	stack, ops := s.snapshotLayout(events, suppressed)
 	var out strings.Builder
 	p := s.stream.p
 	var ids *Slugger
 	if p.headingIDs {
-		cloned := s.ids.clone()
+		cloned := s.ids.preview()
 		ids = &cloned
 	}
 	for _, e := range events {
@@ -123,7 +126,7 @@ func (s *PatchStream) Provisional() []Patch {
 		}
 		node := p.patchNode(ev)
 		if ids != nil && ev.Type == token.LeafBlock && ev.Leaf.Node == token.Heading {
-			node.Attrs.ID = ids.ID(headingInlineText(e.inlines))
+			node.Attrs.ID = p.headingID(ids, headingInlineText(e.inlines))
 		}
 		existing := s.leaf != nil && ev.Seq == s.leaf.node.ID && !suppressed
 		if existing && (s.leaf.node.Kind != node.Kind || s.leaf.node.Attrs != node.Attrs) {

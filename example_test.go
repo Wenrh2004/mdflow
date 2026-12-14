@@ -2,6 +2,7 @@ package mdflow_test
 
 import (
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"slices"
@@ -158,7 +159,7 @@ func Example_leafOverride() {
 		Output: func(r renderer.Renderer) {
 			renderer.OverrideLeaf(r, token.CodeBlock, func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
 				w.WriteString(`<div class="highlight"><pre><code>`)
-				w.WriteString(leaf.Content)
+				w.WriteString(html.EscapeString(leaf.Content))
 				w.WriteString("</code></pre></div>\n")
 			})
 		},
