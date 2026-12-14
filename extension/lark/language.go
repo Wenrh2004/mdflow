@@ -3,8 +3,8 @@ package lark
 import "strings"
 
 // codeLanguage maps a Markdown info string onto the published CodeLanguage
-// enumeration. The enumeration has no Mermaid value, so a mermaid fence is
-// treated like any other unrecognised info string.
+// enumeration. mermaid, plantuml, puml, and svg fences are boards and are
+// classified by [boardSyntax] before this map is used.
 //
 // Names are the published labels, compared case-insensitively, plus usual
 // Markdown aliases for those same labels (js for JavaScript, py for Python,
@@ -27,6 +27,22 @@ func infoToken(info string) string {
 		info = info[:i]
 	}
 	return strings.ToLower(info)
+}
+
+// boardSyntax reports the parse-API syntax_type for a diagram fence.
+// The info word is compared case-insensitively. puml is the usual alias of
+// PlantUML. Other fences, including ordinary code, are not boards.
+func boardSyntax(info string) (int, bool) {
+	switch infoToken(info) {
+	case "mermaid":
+		return SyntaxMermaid, true
+	case "plantuml", "puml":
+		return SyntaxPlantUML, true
+	case "svg":
+		return SyntaxSVG, true
+	default:
+		return 0, false
+	}
 }
 
 // Published CodeLanguage values. Aliases are listed next to the label they

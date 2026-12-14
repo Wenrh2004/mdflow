@@ -155,40 +155,55 @@ func TestCodeLanguage(t *testing.T) {
 	}
 }
 
-func TestMermaidIsCode(t *testing.T) {
-	src := "```mermaid\ngraph TD\n  A-->B\n```\n\n```Mermaid title\nsequenceDiagram\n```\n"
+func TestDiagramFencesAreBoards(t *testing.T) {
+	src := "```mermaid\ngraph TD\n  A-->B\n```\n\n" +
+		"```PlantUML\n@startuml\nA -> B\n@enduml\n```\n\n" +
+		"```puml\nAlice -> Bob\n```\n\n" +
+		"```SVG extra\n<svg/>\n```\n\n" +
+		"```mermaid\n```\n"
 	got := Convert(src)
 	doc := got.Document
-	if len(doc.Blocks) != 2 {
-		t.Fatalf("%s", mustJSON(doc))
+	wantBody := []string{"graph TD\n  A-->B", "@startuml\nA -> B\n@enduml", "Alice -> Bob", "<svg/>", ""}
+	wantSyntax := []int{SyntaxMermaid, SyntaxPlantUML, SyntaxPlantUML, SyntaxSVG, SyntaxMermaid}
+	if len(doc.Blocks) != len(wantBody) || len(got.Whiteboards) != len(wantBody) {
+		t.Fatalf("blocks %d whiteboards %d\n%s", len(doc.Blocks), len(got.Whiteboards), mustJSON(doc))
 	}
-	for i, body := range []string{"graph TD\n  A-->B", "sequenceDiagram"} {
+	for i, body := range wantBody {
 		block := doc.Blocks[i]
-		if block.BlockType != BlockCode {
-			t.Fatalf("block %d type %d", i, block.BlockType)
-		}
-		if block.Code == nil || block.Code.Elements[0].TextRun.Content != body {
-			t.Fatalf("block %d body %s", i, mustJSON(block))
+		wb := got.Whiteboards[i]
+		if block.BlockType != BlockBoard || block.Board == nil {
+			t.Fatalf("block %d %s", i, mustJSON(block))
 		}
 		raw, err := json.Marshal(block)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if block.Code.Style == nil || block.Code.Style.Language != 0 || bytes.Contains(raw, []byte(`"language"`)) || bytes.Contains(raw, []byte(`"board"`)) {
-			t.Fatalf("language or board present: %s", raw)
+		quoted, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	docRaw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, forbidden := range []string{`"block_type":43`, "plant_uml_code", "composite_shape"} {
-		if bytes.Contains(docRaw, []byte(forbidden)) {
-			t.Fatalf("document contains %q: %s", forbidden, docRaw)
+		if block.Code != nil || bytes.Contains(raw, []byte("plant_uml_code")) || bytes.Contains(raw, []byte(`"token"`)) ||
+			(body != "" && bytes.Contains(raw, quoted[1:len(quoted)-1])) {
+			t.Fatalf("board block carries source: %s", raw)
 		}
-	}
-	if !bytes.Contains(docRaw, []byte("graph TD")) {
-		t.Fatal("fence body missing from the code block")
+		boardJSON, err := json.Marshal(block.Board)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(boardJSON) != "{}" {
+			t.Fatalf("board BlockData %s", boardJSON)
+		}
+		if wb.BlockID != block.BlockID || wb.PlantUMLCode != body || wb.SyntaxType != wantSyntax[i] ||
+			wb.StyleType != BoardStyleNodes || wb.DiagramType != DiagramAuto {
+			t.Fatalf("whiteboard %+v", wb)
+		}
+		req, err := json.Marshal(wb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(req, []byte("block_id")) || !bytes.Contains(req, []byte(`"syntax_type":`)) {
+			t.Fatalf("request %s", req)
+		}
 	}
 }
 
@@ -272,12 +287,43 @@ func TestInlineImageAndNestedMermaid(t *testing.T) {
 	if len(item.Children) != 1 {
 		t.Fatalf("item %s", mustJSON(got.Document))
 	}
-	code := blockByID(t, got.Document, item.Children[0])
-	if code.BlockType != BlockCode || code.ParentID != item.BlockID {
-		t.Fatalf("code %s", mustJSON(code))
+	board := blockByID(t, got.Document, item.Children[0])
+	if board.BlockType != BlockBoard || board.ParentID != item.BlockID {
+		t.Fatalf("board %s", mustJSON(board))
 	}
-	if code.Code == nil || code.Code.Style == nil || code.Code.Style.Language != 0 || code.Code.Elements[0].TextRun.Content != "graph TD" {
-		t.Fatalf("mermaid code %s", mustJSON(code))
+	if len(got.Whiteboards) != 1 || got.Whiteboards[0].BlockID != board.BlockID ||
+		got.Whiteboards[0].SyntaxType != SyntaxMermaid || got.Whiteboards[0].PlantUMLCode != "graph TD" {
+		t.Fatalf("syntax %+v", got.Whiteboards)
+	}
+}
+
+func TestBoardInsideQuote(t *testing.T) {
+	got := Convert("> ```svg\n> <svg/>\n> ```\n")
+	doc := got.Document
+	if len(doc.FirstLevelBlockIDs) != 1 || doc.Blocks[0].BlockType != BlockQuoteContainer {
+		t.Fatalf("%s", mustJSON(doc))
+	}
+	if len(doc.Blocks[0].Children) != 1 {
+		t.Fatalf("children %s", mustJSON(doc))
+	}
+	board := blockByID(t, doc, doc.Blocks[0].Children[0])
+	if board.BlockType != BlockBoard || board.ParentID != doc.Blocks[0].BlockID {
+		t.Fatalf("board %s", mustJSON(board))
+	}
+	if len(got.Whiteboards) != 1 || got.Whiteboards[0].BlockID != board.BlockID || got.Whiteboards[0].SyntaxType != SyntaxSVG {
+		t.Fatalf("syntax %+v", got.Whiteboards)
+	}
+}
+
+func TestRawSVGStaysText(t *testing.T) {
+	got := Convert("<svg>circle</svg>\n")
+	if len(got.Whiteboards) != 0 {
+		t.Fatalf("raw svg became a board: %+v", got.Whiteboards)
+	}
+	for _, block := range got.Document.Blocks {
+		if block.BlockType == BlockBoard {
+			t.Fatalf("raw svg block %s", mustJSON(got.Document))
+		}
 	}
 }
 

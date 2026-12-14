@@ -7,10 +7,15 @@
 // follow the published block schema:
 // https://open.feishu.cn/document/docs/docs/data-structure/block
 //
-// A fenced code block whose info string is mermaid is a code block
-// (block_type 14). The published CodeLanguage enumeration has no Mermaid
-// value, so language is omitted and the fence body is the code text. This
-// package does not build whiteboard nodes and does not call Lark APIs.
+// A fenced code block whose info word is mermaid, plantuml, puml, or svg
+// becomes a board block (block_type 43). The board BlockData is empty: token
+// is read-only and assigned by the server, and width and height are optional.
+// The fence body is returned separately as the request body of the whiteboard
+// syntactic parse API
+// (POST /open-apis/board/v1/whiteboards/:whiteboard_id/nodes/plantuml).
+// Insert the board block first; after the server returns its token, submit
+// the matching Whiteboards entry. That API is not called here, and this
+// package does not build whiteboard nodes.
 //
 // The core module does not import this package.
 package lark

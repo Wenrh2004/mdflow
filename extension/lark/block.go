@@ -20,6 +20,26 @@ const (
 	BlockTable          = 31
 	BlockTableCell      = 32
 	BlockQuoteContainer = 34
+	BlockBoard          = 43
+)
+
+// Values for the whiteboard syntactic parse request.
+// https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/board-v1/whiteboard-node/create_plantuml
+const (
+	// SyntaxPlantUML is syntax_type 1, "Plantuml analysis".
+	SyntaxPlantUML = 1
+	// SyntaxMermaid is syntax_type 2, "Mermaid analysis".
+	SyntaxMermaid = 2
+	// SyntaxSVG is syntax_type 3. The public parse-API enumeration lists only
+	// 0, 1, and 2. The official CLI sends 3 for SVG on that same endpoint.
+	SyntaxSVG = 3
+	// DiagramAuto is diagram_type 0. Mermaid passes 0, and 0 auto-detects
+	// PlantUML. SVG has no separate diagram kind in that enumeration.
+	DiagramAuto = 0
+	// BoardStyleNodes is style_type 1, "artboard style": the server parses
+	// the syntax into whiteboard nodes. style_type 2 is documented as
+	// PlantUML-only ("classic style"), so every fence here uses 1.
+	BoardStyleNodes = 1
 )
 
 // Align values from the published Align enumeration.
@@ -69,6 +89,7 @@ type Block struct {
 	Table          *Table          `json:"table,omitempty"`
 	TableCell      *TableCell      `json:"table_cell,omitempty"`
 	QuoteContainer *QuoteContainer `json:"quote_container,omitempty"`
+	Board          *Board          `json:"board,omitempty"`
 }
 
 // Text is the BlockData of page, text, heading, bullet, ordered, code, quote,
@@ -163,8 +184,34 @@ type TableCell struct{}
 // A blockquote whose only child is a paragraph is a quote block instead.
 type QuoteContainer struct{}
 
+// Board is the published BlockData of a board block (block_type 43).
+// Token is read-only and generated when a board is created. Width and height
+// are optional and are calculated by the client when omitted. A local
+// conversion therefore leaves every field unset.
+type Board struct {
+	Token  string `json:"token,omitempty"`
+	Align  int    `json:"align,omitempty"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
+}
+
+// WhiteboardSyntax is the JSON body of the whiteboard syntactic parse API
+// for one diagram fence. BlockID selects the local board block and is not
+// part of that body. whiteboard_id is a path parameter the server assigns
+// when the board exists; this package does not invent one.
+type WhiteboardSyntax struct {
+	BlockID      string `json:"-"`
+	PlantUMLCode string `json:"plant_uml_code"`
+	StyleType    int    `json:"style_type"`
+	SyntaxType   int    `json:"syntax_type"`
+	DiagramType  int    `json:"diagram_type"`
+}
+
 // Result is a local conversion.
 // Document matches the convert API's data object.
+// Whiteboards is not a field of that object. Each entry is the parse request
+// for one board block, sent after that block's server token exists.
 type Result struct {
-	Document Document
+	Document    Document
+	Whiteboards []WhiteboardSyntax
 }

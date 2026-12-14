@@ -47,18 +47,48 @@ published `CodeLanguage` labels and usual Markdown aliases of those labels
 label the enumeration does not publish, omits `language`. It is not reported
 as PlainText.
 
-## Mermaid
+## Diagram fences
 
-A fenced code block whose info word is `mermaid` (any case) is a code block,
-`block_type` 14. The fence body is the code text, with one trailing newline
-removed, the same as any other fence. The published `CodeLanguage` enumeration
-has no Mermaid value, so `style.language` is omitted. It is not reported as
-PlainText, and this package does not emit a board block.
+A fenced code block whose first info word is `mermaid`, `plantuml`, `puml`, or
+`svg` (any case) becomes a board block, `block_type` 43. Other fences stay
+code blocks. A raw HTML `<svg>` is not a fence and stays text.
+
+The published board BlockData is `token`, `align`, `width`, and `height`.
+`token` is read-only and generated when a board is created. `width` and
+`height` are optional and calculated when omitted. The block is therefore `{}`.
+The fence body, with one trailing newline removed, is not stored on the block.
+
+Use the result in two steps. Neither step is performed by this package:
+
+1. Insert the board block. The server assigns `token`, which is the
+   `whiteboard_id`.
+2. POST the matching `result.Whiteboards` entry to
+   [whiteboard syntactic parse](https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/board-v1/whiteboard-node/create_plantuml)
+   (`POST /open-apis/board/v1/whiteboards/:whiteboard_id/nodes/plantuml`).
+   `BlockID` ties the entry to the local board block and is not part of the
+   JSON body.
+
+| Info word | `syntax_type` | Basis |
+| --- | --- | --- |
+| `mermaid` | `2` | published: Mermaid analysis |
+| `plantuml`, `puml` | `1` | published: PlantUML analysis. `puml` is the usual file alias |
+| `svg` | `3` | the public enumeration lists only 0, 1, and 2. The official CLI sends 3 for SVG on this same endpoint |
+
+`style_type` is `1` (artboard style: parsed into whiteboard nodes) for all
+three. The published default is `2`, and `2` is documented as PlantUML-only
+classic style. `diagram_type` is `0`: Mermaid passes 0, PlantUML uses 0 to
+auto-detect, and the enumeration has no separate SVG kind.
+
+An empty fence still emits a board block and a `plant_uml_code` of `""`. The
+parse API requires that field to be at least one character, so an empty body
+is not a valid request.
+
+This package does not parse the diagram and does not emit whiteboard nodes.
 
 ## Gaps
 
-The published block schema does not list a code language for Mermaid, so the
-diagram source stays in the code block. This package does not call Lark APIs.
+This package does not call Lark APIs. `whiteboard_id` is the token from step 1;
+it is not invented here.
 
 Other gaps:
 
