@@ -13,6 +13,7 @@ use (
 	./extension/footnote
 	./extension/gfm
 	./extension/hashtag
+	./extension/lark
 	./extension/math
 	./extension/memos
 	./extension/rawhtml

@@ -683,6 +683,15 @@ default policy that refuses absolute images. `p.Stream()` waits for forward
 references. `ai.Stream(p)` seals unresolved shortcuts after one later block,
 so a definition supplied after that point cannot change committed output.
 
+**Lark / Feishu document blocks** are an opt-in module,
+[`extension/lark`](extension/lark). `lark.Convert` writes the public docx
+block schema. A fenced `mermaid`, `plantuml`, `puml`, or `svg` block becomes
+a board block (`block_type` 43) plus the whiteboard syntactic-parse request
+body. Insert the board first, then submit that body with the token the server
+assigns. The module does not call Lark APIs and does not expand the diagram
+into whiteboard nodes. `mdflow.New()`
+and `all.New()` do not include it, and the core module does not import it.
+
 ### Two deliberate differences from gomark
 
 **Wrappers nest.** `==a **b**==` parses its content recursively in mdflow;
