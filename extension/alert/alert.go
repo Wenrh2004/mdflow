@@ -55,6 +55,10 @@ type alertRule struct{}
 
 func (alertRule) Name() string { return "alert" }
 
+func (alertRule) StartBytes() []byte { return alertStartBytes }
+
+var alertStartBytes = []byte{'>'}
+
 func (alertRule) Open(s *parser.BlockState, line parser.Line) (string, bool) {
 	if s.AtDocumentLevel() {
 		if tag, marker := matchMarker(line); tag != token.NoTag {

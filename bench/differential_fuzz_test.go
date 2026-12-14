@@ -734,17 +734,34 @@ func goldmarkCaretHrefQuirk(mdflowHTML, goldmarkHTML string) bool {
 	return strings.ReplaceAll(goldmarkHTML, "%5E", "^") == mdflowHTML
 }
 
-// goldmarkShortPIQuirk reports that goldmark treats `<?>` as a processing
-// instruction. CommonMark requires the instruction to end in `?>`, so `<?>`
-// is ordinary text. cmark-gfm escapes it. Inserting a letter between `?` and
-// `>` makes both escape it, and mdflow's HTML gains exactly those letters.
+// Consume through the first separate terminator, if present. Its ?>
+// may itself be the last two bytes of <?>, so replacing every <?>
+// would change the instruction's closing boundary.
+var shortPIOpener = regexp.MustCompile(`(?s)<\?>(.*?\?>)?`)
+
+// Goldmark searches for ?> from the start of <? and lets the two
+// delimiters share a question mark. CommonMark 0.31.2 §6.6 requires
+// distinct delimiters. Without another closer, mdflow escapes the opener.
+// With a later closer it retains the entire instruction as raw HTML.
+// Disambiguating the opener must preserve mdflow's output except for the
+// inserted x and bring the two renderers into agreement.
 func goldmarkShortPIQuirk(src, mdflowHTML, goldmarkHTML string, mdflowParser *mdflow.Parser, oracle goldmark.Markdown) bool {
-	if !strings.Contains(src, "<?>") || !strings.Contains(mdflowHTML, "&lt;?") || !strings.Contains(goldmarkHTML, "<?>") {
+	if !strings.Contains(src, "<?>") || !strings.Contains(goldmarkHTML, "<?>") {
 		return false
 	}
-	n := strings.Count(src, "<?>")
-	fixed := strings.ReplaceAll(src, "<?>", "<?x>")
+	escaped := strings.Contains(mdflowHTML, "&lt;?")
+	if !escaped {
+		_, tail, found := strings.Cut(mdflowHTML, "<?>")
+		if !found || !strings.Contains(tail, "?>") {
+			return false
+		}
+	}
+	fixed := shortPIOpener.ReplaceAllString(src, "<?x>$1")
+	n := len(fixed) - len(src)
 	rewritten := normalizedOracleHTML(mdflowParser.HTML(fixed))
+	if !escaped && shortPIOpener.ReplaceAllString(normalizedOracleHTML(mdflowHTML), "<?x>$1") != rewritten {
+		return false
+	}
 	if !htmlGainedX(normalizedOracleHTML(mdflowHTML), rewritten, n) {
 		return false
 	}
@@ -2940,4 +2957,19 @@ func FuzzGoldmarkGFM(f *testing.F) {
 	f.Fuzz(func(t *testing.T, src string) {
 		fuzzCompareProfile(t, src, mdflowGFMOracle, goldmarkGFMOracle, approved)
 	})
+}
+
+// The opening '?' cannot double as the closing '?' of a processing
+// instruction. The next distinct terminator closes the raw inline.
+func TestGoldmarkShortProcessingInstruction(t *testing.T) {
+	const src = "a <?>*x*?>"
+	approved := loadApprovedGoldmarkDiffs(t, gfmApprovedDiffsPath)
+	fuzzCompareProfile(t, src, mdflowGFMOracle, goldmarkGFMOracle, approved)
+	// Minimal ClusterFuzzLite inputs from #46 and #52. In the latter
+	// the second <?> supplies the real closer of the first instruction.
+	fuzzCompareProfile(t, "a <?><!--x<?>", mdflowGFMOracle, goldmarkGFMOracle, approved)
+	fuzzCompareProfile(t, "a <?>*x*<?> *y*", mdflowGFMOracle, goldmarkGFMOracle, approved)
+	if goldmarkShortPIQuirk(src, "<p>a <?>bad?></p>", "<p>a <?><em>x</em>?&gt;</p>", mdflowGFMOracle, goldmarkGFMOracle) {
+		t.Fatal("accepted a difference unrelated to the terminator")
+	}
 }

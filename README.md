@@ -294,7 +294,7 @@ var forEmail = base.
 
 | Method | Effect |
 | --- | --- |
-| `With(opt...)` | derive with construction options (`WithSafeLinks()`, `WithURLPolicy(…)`, …) |
+| `With(opt...)` | derive with construction options (`WithSafeLinks()`, `WithHeadingIDs()`, `WithURLPolicy(…)`, …) |
 | `WithExtensions(ext...)` | derive with extra syntax/renderer capabilities |
 | `Transform(mw...)` | append event middlewares |
 | `Map(f)` | rewrite every event |
@@ -358,7 +358,29 @@ and titles have no separate events. Middleware that rebuilds an `Event` must
 copy `Source` to preserve the range.
 
 Prebuilt folds: `Text(src)` (markup-stripped plain text) and `Headings(src)`
-(the outline), each in a single pass with no rendering.
+(the outline), each in a single pass with no rendering. `Heading.ID` is the
+de-duplicated `Slugify` fragment. `TOC(headings)` folds that outline into a
+nested list of fragment links. `WithHeadingIDs()` writes the same fragments
+as `id` attributes. Heading HTML stays CommonMark by default. Filtering the
+outline preserves links to the original headings. The footnote extension
+reserves its fragment names, including for references defined later.
+
+`CodeBlocks(src)` yields each fenced or indented code block,
+including an unclosed final fence, with its language, info string, meta and
+source range. `Tables` on a parser that has `table.Table` enabled yields each
+GFM table as rows of cell text plus column alignment. `Chunks(src, budget,
+counter)` splits along the heading hierarchy under a token budget; the counter
+is pluggable. On overflow, a heading moves to the next chunk when the
+section so far fits there. A code block or table stays intact. Each chunk
+carries the heading breadcrumb in effect where it starts, and the byte range
+it was cut from.
+
+`Markdown(src)` serialises the parsed document back to Markdown, after any
+middleware, which is how model output is normalised and a transformed event
+stream is written out again. On CommonMark input with no middleware,
+`HTML(Markdown(src))` equals `HTML(src)`. `Mdast(src)` exports mdast-compatible
+JSON for front ends. Positions in that JSON use the same byte offsets as
+`Range`.
 
 ### Streaming
 
@@ -422,9 +444,29 @@ md := mdflow.New().WithExtensions(nofollow)
 ```
 
 No type assertion: `renderer.OverrideNode` goes through the capability
-interface and reports whether the renderer took it. `Parser.WithExtensions`
+interface and reports whether the renderer took it. `renderer.OverrideLeaf`
+is the same seam for a built-in block — a code highlighter wraps
+`token.CodeBlock` without replacing the renderer. `Parser.WithExtensions`
 deep-copies the rule set and renderer, so `md` is a new parser and the one it
 derived from is untouched.
+
+With a leaf or text override, `PatchStream` uses custom blocks carrying the actual
+renderer output. Blocks commit at the same boundaries as `Stream`. Previews
+still cover the incomplete tail. Escape literal code in a custom wrapper,
+using Go's standard `html` package in this example.
+
+```go
+highlight := extension.Capability{
+    Name: "code-highlight",
+    Output: func(r renderer.Renderer) {
+        renderer.OverrideLeaf(r, token.CodeBlock, func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
+            w.WriteString(`<div class="highlight"><pre><code>`)
+            w.WriteString(html.EscapeString(leaf.Content))
+            w.WriteString("</code></pre></div>\n")
+        })
+    },
+}
+```
 
 `strikethrough.Strikethrough` in `extension/strikethrough` is the smallest
 complete capability — one inline rule, one tag registration — and `table.Table`

@@ -114,7 +114,10 @@ func (referenceRule) Match(s *parser.InlineState) bool {
 
 type definitionRule struct{}
 
-func (definitionRule) Name() string { return "footnote_definition" }
+func (definitionRule) Name() string       { return "footnote_definition" }
+func (definitionRule) StartBytes() []byte { return footnoteStartBytes }
+
+var footnoteStartBytes = []byte{'['}
 
 func definitionStart(line parser.Line) (label, body string) {
 	src, indent := stripIndent(line)
@@ -310,7 +313,20 @@ func referenceSuffix(count int) string {
 	return "-" + strconv.Itoa(count)
 }
 
+// A later reference may claim an id after the heading has already streamed.
+// Reserve the base as well: the second "User Content Fn" would get "-1".
+func headingSlug(base string) string {
+	if base == "footnote-label" || base == "user-content-fn" || base == "user-content-fnref" ||
+		strings.HasPrefix(base, "user-content-fn-") || strings.HasPrefix(base, "user-content-fnref-") {
+		return "heading-" + base
+	}
+	return base
+}
+
 func output(r renderer.Renderer) {
+	if h, ok := r.(renderer.HeadingSlugPolicy); ok {
+		h.AddHeadingSlugFilter(headingSlug)
+	}
 	renderer.RegisterCustom(r, referenceTag, renderReference)
 	extension.Container(r, sectionTag,
 		"<section data-footnotes=\"\" class=\"footnotes\"><h2 id=\"footnote-label\" class=\"sr-only\">Footnotes</h2>\n<ol>\n",

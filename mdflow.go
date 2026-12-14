@@ -28,3 +28,17 @@ func Render(w io.Writer, src string) error { return defaultParser().Render(w, sr
 
 // Events returns the default parser's unified event stream for src.
 func Events(src string) iter.Seq[Event] { return defaultParser().Events(src) }
+
+// CodeBlocks returns every code block in src. See [Parser.CodeBlocks].
+func CodeBlocks(src string) iter.Seq[CodeBlock] { return defaultParser().CodeBlocks(src) }
+
+// Markdown serialises src back to Markdown. See [Parser.Markdown].
+func Markdown(src string) string { return defaultParser().Markdown(src) }
+
+// Mdast serialises src as mdast-compatible JSON. See [Parser.Mdast].
+func Mdast(src string) ([]byte, error) { return defaultParser().Mdast(src) }
+
+// Chunks splits src for retrieval. See [Parser.Chunks].
+func Chunks(src string, budget int, counter TokenCounter) iter.Seq[Chunk] {
+	return defaultParser().Chunks(src, budget, counter)
+}

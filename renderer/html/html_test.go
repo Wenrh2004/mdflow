@@ -4,9 +4,65 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wenrh2004/mdflow/renderer"
 	mdhtml "github.com/Wenrh2004/mdflow/renderer/html"
 	"github.com/Wenrh2004/mdflow/token"
 )
+
+// idWriter is a strings.Builder that also carries a heading fragment.
+type idWriter struct {
+	strings.Builder
+	id string
+}
+
+func (w *idWriter) HeadingID() string { return w.id }
+
+func TestHeadingAnchorReadsFragmentFromWriter(t *testing.T) {
+	leaf := token.Leaf{Node: token.Heading, Level: 2}
+	inlines := []token.Inline{{Node: token.Text, Text: "Intro"}}
+
+	plain := mdhtml.NewRenderer()
+	var off idWriter
+	off.id = "intro"
+	plain.RenderLeaf(&off, leaf, inlines)
+	if got, want := off.String(), "<h2>Intro</h2>\n"; got != want {
+		t.Fatalf("anchors off: got %q want %q", got, want)
+	}
+
+	anchored := mdhtml.NewRenderer()
+	anchored.HeadingAnchors = true
+	var on idWriter
+	on.id = "intro"
+	anchored.RenderLeaf(&on, leaf, inlines)
+	if got, want := on.String(), `<h2 id="intro">Intro</h2>`+"\n"; got != want {
+		t.Fatalf("anchors on: got %q want %q", got, want)
+	}
+
+	var bare strings.Builder
+	anchored.RenderLeaf(&bare, leaf, inlines)
+	if got, want := bare.String(), "<h2>Intro</h2>\n"; got != want {
+		t.Fatalf("anchors on, no fragment: got %q want %q", got, want)
+	}
+}
+
+func TestLeafOverrideReplacesBuiltinBlock(t *testing.T) {
+	h := mdhtml.NewRenderer()
+	if !renderer.OverrideLeaf(h, token.CodeBlock, func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
+		w.WriteString("CODE:" + leaf.Content)
+	}) {
+		t.Fatal("html renderer declined OverrideLeaf")
+	}
+	var got strings.Builder
+	h.RenderLeaf(&got, token.Leaf{Node: token.CodeBlock, Content: "x\n"}, nil)
+	if got.String() != "CODE:x\n" {
+		t.Fatalf("override: got %q", got.String())
+	}
+	got.Reset()
+	h.RenderLeaf(&got, token.Leaf{Node: token.ThematicBreak}, nil)
+	if got.String() != "<hr />\n" {
+		t.Fatalf("unrelated leaf changed: %q", got.String())
+	}
+}
 
 func TestCommonMarkEscapesDoubleQuoteAndPreservesApostrophe(t *testing.T) {
 	tokens := []token.Inline{

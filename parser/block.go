@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -38,7 +39,7 @@ type container struct {
 	start      int
 	indent     int // visual columns consumed by a ListItem prefix
 	parentList int // ListItem: stable stack index of its owning List
-	openEvent  int // List or quote-style custom container: index of its held OpenBlock event
+	openEvent  int // List, item or quote-style custom container: index of its held OpenBlock event
 	tag        token.Tag
 	quoted     bool
 	fallback   string
@@ -95,6 +96,7 @@ type BlockState struct {
 	references        referenceResolver
 	document          *documentState
 	positions         *blockSource
+	listDefinitions   map[int]drive.ListDefinition
 	speculativeInline bool
 	previewTail       *previewTail // only on a compact patch snapshot
 }
@@ -113,6 +115,7 @@ func newBlockState(rules *RuleSet) *BlockState {
 func (s *BlockState) reset(rules *RuleSet) {
 	s.rules = rules
 	s.positions = nil
+	s.listDefinitions = nil
 	s.speculativeInline = false
 	clear(s.stack)
 	s.stack = s.stack[:0]
@@ -380,6 +383,11 @@ func (s *BlockState) appendInline(dst []token.Inline, leaf token.Leaf) ([]token.
 // Total reports how many events have been emitted so far.
 func (s *BlockState) total() int { return s.seq }
 
+// atDocumentRest reports whether the next line is a new top-level block.
+func (s *BlockState) atDocumentRest() bool {
+	return len(s.stack) == 0 && s.leaf == nil && len(s.held) == 0 && !s.holdingLists && !s.holdingQuote
+}
+
 // ---- the three phases ----
 
 // matchPrefix walks the container stack bottom-up, stripping matched prefixes.
@@ -437,17 +445,7 @@ func (s *BlockState) continuesParagraphLazily(line blockLine, matched int, leaf 
 // rule would start an interrupting block on line. It is pure: it never calls
 // Open.
 func (s *BlockState) lineInterruptsParagraph(line blockLine) bool {
-	for _, rule := range s.rules.containerRules {
-		if interruptsParagraph(rule, line) {
-			return true
-		}
-	}
-	for _, rule := range s.rules.leafRules {
-		if interruptsParagraph(rule, line) {
-			return true
-		}
-	}
-	return false
+	return s.rules.lineInterrupts(line)
 }
 
 // blockParagraphInterruptor is the built-ins' spelling of ParagraphInterruptor
@@ -527,8 +525,8 @@ func (s *BlockState) continueLine(rest blockLine) {
 			}
 		}
 		indent, first := rest.lead()
-		for _, cr := range s.rules.containerRules {
-			if !mayStart(cr, indent, first) {
+		for i, cr := range s.rules.containerRules {
+			if !s.rules.region.containers[i].mayStart(indent, first) {
 				continue
 			}
 			if r, ok := openContainerRule(cr, s, rest); ok {
@@ -552,45 +550,28 @@ func (s *BlockState) continueLine(rest blockLine) {
 	}
 
 	indent, first := rest.lead()
-	for _, lr := range s.rules.leafRules {
-		if mayStart(lr, indent, first) && openLeafRule(lr, s, rest) {
+	for i, lr := range s.rules.leafRules {
+		if s.rules.region.leaves[i].mayStart(indent, first) && openLeafRule(lr, s, rest) {
 			return
 		}
 	}
 	openLeafRule(s.rules.paragraph, s, rest)
 }
 
-// blockStarter is implemented by built-in block rules whose opening line must
-// begin (after at most three columns of indentation) with one of a few bytes.
-// Every line is otherwise offered to every rule, and for ordinary prose each
-// one rediscovers the indentation just to reject the first letter; the rule
-// set is walked on every line, so that repeated rejection dominated the block
-// phase for short lines. Extension rules need not implement it: a rule that
-// does not is always tried, exactly as before.
-type blockStarter interface {
-	startsWith(c byte) bool
-}
+var (
+	blockquoteStartBytes = []byte{'>'}
+	listStartBytes       = []byte("-*+0123456789")
+	setextStartBytes     = []byte{'=', '-'}
+	thematicStartBytes   = []byte{'-', '*', '_'}
+	atxStartBytes        = []byte{'#'}
+	fenceStartBytes      = []byte{'`', '~'}
+)
 
-// mayStart reports whether rule r could open on a line with the given
-// indentation and first non-blank byte (0 for a blank line). Blank and
-// indented lines always reach the rule, which owns their subtler cases.
-func mayStart(r any, indent int, first byte) bool {
-	if first == 0 || indent >= 4 {
-		return true
-	}
-	if st, ok := r.(blockStarter); ok {
-		return st.startsWith(first)
-	}
-	return true
-}
-
-func (blockquoteRule) startsWith(c byte) bool { return c == '>' }
-func (listRule) startsWith(c byte) bool {
-	return c == '-' || c == '+' || c == '*' || '0' <= c && c <= '9'
-}
-func (blankRule) startsWith(byte) bool           { return false }
-func (setextHeadingRule) startsWith(c byte) bool { return c == '=' || c == '-' }
-func (thematicBreakRule) startsWith(c byte) bool { return c == '-' || c == '*' || c == '_' }
-func (atxHeadingRule) startsWith(c byte) bool    { return c == '#' }
-func (fenceRule) startsWith(c byte) bool         { return c == '`' || c == '~' }
-func (indentedCodeRule) startsWith(byte) bool    { return false }
+func (blockquoteRule) StartBytes() []byte    { return blockquoteStartBytes }
+func (listRule) StartBytes() []byte          { return listStartBytes }
+func (blankRule) StartBytes() []byte         { return nil }
+func (setextHeadingRule) StartBytes() []byte { return setextStartBytes }
+func (thematicBreakRule) StartBytes() []byte { return thematicStartBytes }
+func (atxHeadingRule) StartBytes() []byte    { return atxStartBytes }
+func (fenceRule) StartBytes() []byte         { return fenceStartBytes }
+func (indentedCodeRule) StartBytes() []byte  { return nil }

@@ -3,6 +3,8 @@ package parser
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Wenrh2004/mdflow/internal/drive"
 )
 
 const maxReferenceLabelRunes = 999
@@ -174,14 +176,22 @@ func scanReferenceDefinition(src string) (label string, definition referenceDefi
 // definitions and registers each one. Duplicate normalised labels are still
 // consumed, but the resolver keeps the first definition.
 func scanReferenceDefinitionPrefix(src string, resolver *referenceResolver) int {
+	return readReferenceDefinitions(src, resolver, nil)
+}
+
+func readReferenceDefinitions(src string, resolver *referenceResolver, first *drive.ListDefinition) int {
 	consumed := 0
 	for consumed < len(src) {
 		label, definition, end, ok := scanReferenceDefinition(src[consumed:])
 		if !ok {
 			break
 		}
-		if resolver != nil {
-			resolver.define(label, definition)
+		accepted := resolver.define(label, definition)
+		if first != nil && consumed == 0 {
+			first.Source = src[:end]
+			if accepted {
+				first.Label, first.Dest, first.Title = label, definition.destination, definition.title
+			}
 		}
 		consumed += end
 		width := referenceDefinitionLineEndingWidth(src, consumed)

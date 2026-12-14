@@ -50,7 +50,13 @@ The `bench` module is not published.
   `MapText`, `Drop`, and `Unwrap`. Sequence combinators live in `iterx`
   (`Map`, `FilterMap`, `Filter`, `Reject`, `TakeWhile`, `Take`, `Reduce`,
   `Each`, `Count`, `Find`, `Compose`). `Text` and `Headings` fold a document
-  in one pass. `EventsWithPositions` and `LineCol` report half-open byte
+  in one pass. `CodeBlocks` yields fenced and indented code blocks, including
+  an unclosed final fence, with language, info, meta and source range.
+  `Parser.Tables` yields GFM tables as cell text plus alignment when the
+  table extension is enabled. `Chunks` splits a document along its heading
+  hierarchy under a pluggable token budget without cutting a code block or
+  table. `Markdown` serialises events back to Markdown, and `Mdast` exports
+  mdast-compatible JSON. `EventsWithPositions` and `LineCol` report half-open byte
   ranges and 1-based line and byte column. Context-cancellable and `[]byte`
   entry points sit beside the string API.
 - Incremental input. `Parser.Stream` returns HTML that has become final from
@@ -61,14 +67,25 @@ The `bench` module is not published.
   completes some open inline spans in the preview only. `NewWriter` is the
   same stream as an `io.WriteCloser`. `PatchStream` emits an incremental HTML
   patch list (`open`, `append`, `patch`, `close`, `replaceTail`) with stable
-  block ids, and `ApplyPatches` folds a batch back into HTML.
+  block ids, and `ApplyPatches` folds a batch back into HTML. With text or
+  leaf overrides, patches carry rendered blocks at `Stream` commit boundaries.
+  `renderer.HeadingSlugPolicy` lets extensions reserve fragment namespaces
+  before the per-document `Slugger` resolves duplicates.
 - HTML renderer (`renderer/html`), including XHTML void elements by default
-  and `WithHTML5` for unclosed `<br>`, `<hr>`, and `<img>`. Plain-text
+  and `WithHTML5` for unclosed `<br>`, `<hr>`, and `<img>`. `OverrideLeaf`
+  replaces a built-in leaf block (a code-block highlighter, for example) the
+  way `OverrideNode` replaces an inline. `WithHeadingIDs` writes a
+  de-duplicated `Slugify` fragment on each heading; `Heading.ID` and `TOC`
+  use the same fragments. The default profile does not add ids. Plain-text
   renderer (`renderer/text`) implements the renderer floor and does not host
   custom nodes. `WithSafeLinks` restricts link and image destinations to
   `http`, `https`, `mailto`, `tel`, and relative references, after entity
   decoding. `WithURLPolicy` and `html.AllowImageHosts` vet destinations;
   a refused image is rendered as its alt text.
+- Optional `parser.BlockStart` and `parser.ParagraphRewriter` describe block
+  starts and paragraph rewrites. `RuleSet.ClassifyDocumentLine` and
+  `PlainLiteral` support direct HTML output for proven literal regions.
+  Undeclared extensions keep the ordinary block parser.
 - Reference-expansion and GFM table-padding budgets keep output linear in the
   input (cmark's `max(input, 100 KiB)` expansion floor, and cmark-gfm's limit
   of 512 Ki synthesised table cells).
@@ -80,6 +97,8 @@ The `bench` module is not published.
   `LeafRule`, `InlineRule`, and the document-definition seam). A new output
   format implements `renderer.Renderer`; custom nodes and cloning are optional
   capabilities.
+- Optional `parser.FastPathBypass` allows an inline rule to exclude matches in
+  plain prose. Trigger bytes still participate in the full inline scan.
 - Official GFM 0.29 syntax via `gfm.GFM`: tables (including alignment,
   escaped pipes, and a pipeless continuation row), strikethrough of one or
   two matching tildes (three or more stay literal; output is `<del>`), task

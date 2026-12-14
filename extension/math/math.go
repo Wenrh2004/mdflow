@@ -214,7 +214,11 @@ func isMathSpace(r rune) bool {
 // mathBlockRule opens a `$$` fenced math block on a line that is exactly `$$`.
 type mathBlockRule struct{}
 
-func (mathBlockRule) Name() string { return "math_block" }
+func (mathBlockRule) Name() string       { return "math_block" }
+func (mathBlockRule) StartBytes() []byte { return mathBlockStartBytes }
+
+var mathBlockStartBytes = []byte{'$'}
+
 func (mathBlockRule) InterruptsParagraph(in parser.Line) bool {
 	line := in.Text
 	return isMathBlockFence(line)
