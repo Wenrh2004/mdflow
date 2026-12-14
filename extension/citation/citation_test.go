@@ -7,6 +7,7 @@ import (
 	"github.com/Wenrh2004/mdflow"
 	"github.com/Wenrh2004/mdflow/extension/citation"
 	"github.com/Wenrh2004/mdflow/extension/footnote"
+	"github.com/Wenrh2004/mdflow/parser"
 )
 
 func TestBracketCitationRendersAndDoesNotPause(t *testing.T) {
@@ -103,5 +104,39 @@ func TestManyUnclosedFullwidthMarkers(t *testing.T) {
 	got := p.HTML(src)
 	if !strings.Contains(got, "尾") || !strings.Contains(got, "【") {
 		t.Fatalf("unclosed run changed shape: %s", got[:min(80, len(got))])
+	}
+}
+
+func TestFullwidthSourceByteLimitAfterTrimming(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(citation.Citation))
+	limit := strings.Repeat("字", 341) + "a" // 1024 UTF-8 bytes
+	pad := strings.Repeat(" \t\u3000", 256)
+	src := "【1†" + pad + limit + pad + "】【2†" + limit + "b】【3†" + pad + "】【4†ok】"
+	want := `<p><sup class="citation" data-index="1" data-source="` + limit + `">1</sup>` +
+		"【2†" + limit + "b】【3†" + pad + "】" +
+		`<sup class="citation" data-index="4" data-source="ok">4</sup></p>` + "\n"
+	if got := p.HTML(src); got != want {
+		t.Fatalf("source length or whitespace handling changed: %q", got)
+	}
+}
+
+func TestFullwidthScanStaysLinear(t *testing.T) {
+	rules := parser.New()
+	citation.Syntax(rules)
+	inline := rules.Inline()
+	source := strings.Repeat("x", 1024)
+	for _, n := range []int{512, 1024, 2048, 4096} {
+		// All openers share a closer and a long run of trailing spaces.
+		// Only the last source fits, so earlier openers must stay literal.
+		prefix := strings.Repeat("【1†", n)
+		src := prefix + "【2†" + source + strings.Repeat("\u3000", n) + "】"
+		got, work := inline.ParseWork(src)
+		if len(got) != 2 || got[0].Text != prefix || got[1].Tag != citation.Tag ||
+			got[1].Text != "2" || got[1].Dest != source {
+			t.Fatalf("n=%d: expected literal prefix followed by the final citation", n)
+		}
+		if work <= 0 || work > 4*len(src) {
+			t.Fatalf("n=%d: got %d work units for %d bytes", n, work, len(src))
+		}
 	}
 }

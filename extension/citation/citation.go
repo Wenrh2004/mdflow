@@ -6,7 +6,8 @@
 // not send. [1](url) and [text][1] keep their CommonMark meanings: a marker
 // followed by "(" or "[", or immediately preceded by "]", is left for the link
 // rule. Fullwidth markers of the form 【1†source】 and 【4:0†source】 carry the
-// index on the event text and the source on the destination.
+// index on the event text and the source on the destination. The source must
+// fit on one line and contain 1–1024 UTF-8 bytes after trimming Unicode space.
 //
 // A defined numeric shortcut is still a citation. The capability is opt-in;
 // enable it only on text where those markers are citations.
@@ -15,6 +16,7 @@ package citation
 import (
 	"html"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Wenrh2004/mdflow"
@@ -26,7 +28,7 @@ import (
 
 const (
 	openMark  = "【"
-	closeMark = "】"
+	closeMark = '】'
 	dagger    = "†"
 
 	maxIndexBytes  = 64
@@ -79,10 +81,11 @@ func (rule) Match(s *parser.InlineState) bool {
 	return false
 }
 
-// citeMemo records a stretch of a line that contains an opener of the form
-// 【index† but no closing 】. Later openers in that stretch fail in constant time.
+// Openers before stop share the same closer (or line ending). Cache the
+// right-trimmed end too, so an overlong source with trailing whitespace
+// cannot make each subsequent opener scan the same suffix again.
 type citeMemo struct {
-	absentFrom, absentUntil int
+	stop, end int
 }
 
 func (m *citeMemo) CloneInlineMemo() parser.InlineMemo {
@@ -125,44 +128,43 @@ func matchFullwidth(s *parser.InlineState) bool {
 		return false
 	}
 	sourceAt := i + n + len(dagger)
+	s.AddWork(sourceAt - pos)
 	m := memo(s)
-	if m.absentUntil > sourceAt && sourceAt >= m.absentFrom {
-		s.AddWork(1)
+	if sourceAt > m.stop {
+		m.stop, m.end = closer(src, sourceAt)
+		s.AddWork(m.stop - sourceAt)
+	}
+	if sourceAt >= m.end {
 		return false
 	}
-	stop, found := closer(src, sourceAt)
-	s.AddWork(stop - pos)
-	if !found {
-		m.absentFrom = sourceAt
-		m.absentUntil = stop
-		return false
-	}
-	source := strings.TrimSpace(src[sourceAt:stop])
-	if source == "" || len(source) > maxSourceBytes {
+	// Leading whitespace ends no later than the next opener.
+	source := strings.TrimLeftFunc(src[sourceAt:m.end], unicode.IsSpace)
+	s.AddWork(m.end - sourceAt - len(source))
+	if len(source) > maxSourceBytes {
 		return false
 	}
 	s.Emit(token.Inline{Node: token.Custom, Tag: Tag, Text: index, Dest: source})
-	s.Advance(stop + len(closeMark) - pos)
+	s.Advance(m.stop + utf8.RuneLen(closeMark) - pos)
 	return true
 }
 
-// closer returns the index of 】, or the index where the search stopped (a line
-// ending or the end of src) when there is none.
-func closer(src string, from int) (int, bool) {
+// closer returns the index of 】 and the end of the last non-space rune.
+// A missing closer or whitespace-only source has end zero.
+func closer(src string, from int) (stop, end int) {
 	for i := from; i < len(src); {
-		if src[i] == '\n' || src[i] == '\r' {
-			return i, false
-		}
-		if strings.HasPrefix(src[i:], closeMark) {
-			return i, true
-		}
-		_, size := utf8.DecodeRuneInString(src[i:])
-		if size < 1 {
-			return i, false
+		r, size := utf8.DecodeRuneInString(src[i:])
+		switch r {
+		case '\n', '\r':
+			return i, 0
+		case closeMark:
+			return i, end
 		}
 		i += size
+		if !unicode.IsSpace(r) {
+			end = i
+		}
 	}
-	return len(src), false
+	return len(src), 0
 }
 
 func parseIndexList(src string) (index string, n int, ok bool) {

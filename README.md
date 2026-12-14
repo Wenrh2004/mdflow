@@ -397,7 +397,7 @@ decides whether it is a table header.
 
 Committed output still follows the normal parser rules. On `Finish()` (or
 `Writer.Close()`), syntax that never closed reverts to its normal parse, often
-as literal text. The planned LLM profile (#9) should enable this option.
+as literal text. The [AI profile](ai) also leaves `SpeculativeTail` opt-in.
 
 ### Extending
 
@@ -628,13 +628,18 @@ wiki-style resources.
 prose. It also recognises `\(…\)` and `\[…\]`. Enable it with `math.Math`,
 `memos.Memos` or `all.New()`. The default `mdflow.New()` leaves math disabled.
 See the [math extension](extension/math) for delimiter rules and rendering.
-The planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9)
-should include this capability.
+The [AI profile](ai) enables both delimiter styles.
 
 **CJK-friendly Markdown** is available through the opt-in [`cjk.Friendly`](extension/cjk)
 capability. It adapts emphasis around CJK punctuation and suppresses soft breaks
-between CJK characters. `mdflow.New()` and `all.New()` leave it disabled. The
-planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9) should include it.
+between CJK characters. `mdflow.New()` and `all.New()` leave it disabled.
+
+**Model transcripts** use the opt-in [`ai`](ai) module. `ai.New()` combines
+GFM, math, CJK, footnotes, [citations](extension/citation) and
+[reasoning containers](extension/container) with link filtering and a
+default policy that refuses absolute images. `p.Stream()` waits for forward
+references. `ai.Stream(p)` seals unresolved shortcuts after one later block,
+so a definition supplied after that point cannot change committed output.
 
 ### Two deliberate differences from gomark
 
@@ -819,9 +824,8 @@ are skipped, which is every module today.
 - **Performance numbers, allocation counts, and binary size.**
 - **Within-document parallelism.** No such API ships in v0.1.0. A `Parser` is
   immutable and safe to share, and a server runs one document per goroutine.
-- **Open issues as if they were features.** The LLM profile (#9), structured
-  extraction (#10), and leaf-level renderer overrides (#11) are not in
-  v0.1.0.
+- **Open issues as a release plan.** Check the [changelog](CHANGELOG.md)
+  for the features included in a particular release.
 
 Importing `@v0.1.0` works after the tags are pushed. Until then the version
 does not exist on the module proxy.

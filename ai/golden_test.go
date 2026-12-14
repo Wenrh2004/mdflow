@@ -10,8 +10,9 @@ import (
 	"github.com/Wenrh2004/mdflow/extension/container"
 )
 
-// Transcripts below follow conventions published by several model vendors.
-// They are short synthetic samples, not copies of a particular completion.
+// The corpus starts with short excerpts from public inference logs and
+// response payloads. Their sources are next to the fixtures. The remaining
+// synthetic samples exercise combinations absent from those excerpts.
 // DeepSeek-R1 and Qwen3 wrap reasoning in <think>. OpenAI browsing and file
 // search emit 【index†source】. Perplexity-style answers use numeric [n]
 // markers. A <reasoning> block covers the other tag the profile renders.
@@ -114,6 +115,34 @@ func feed(s *mdflow.Stream, src string) string {
 var corpus = []struct {
 	name, src, want string
 }{
+	// Assistant reply from Ollama's deepseek-r1:32b chat endpoint.
+	// https://github.com/songquanpeng/one-api/issues/2227
+	{
+		name: "published DeepSeek-R1 zh",
+		src:  "<think>\n\n</think>\n\n您好！",
+		want: "<details>\n<summary>think</summary>\n</details>\n<p>您好！</p>\n",
+	},
+	// Qwen3 inference log, reply to “who are you? /no_think”.
+	// https://github.com/modelscope/ms-swift/blob/main/docs/source_en/BestPractices/Qwen3-Best-Practice.md
+	{
+		name: "published Qwen3 en",
+		src:  "<think>\n\n</think>\n\nI am Qwen, a large language model developed by Alibaba Cloud.",
+		want: "<details>\n<summary>think</summary>\n</details>\n<p>I am Qwen, a large language model developed by Alibaba Cloud.</p>\n",
+	},
+	// One list item from the direct Sonar Pro response.
+	// https://github.com/vercel/ai/issues/9164
+	{
+		name: "published Sonar Pro en",
+		src:  "  - This marked his second Roland Garros title and fifth Grand Slam overall[5].",
+		want: "<ul>\n<li>This marked his second Roland Garros title and fifth Grand Slam overall<sup class=\"citation\" data-index=\"5\">5</sup>.</li>\n</ul>\n",
+	},
+	// Last sentence in the file_search message's text.value.
+	// https://github.com/OpenGPTs-platform/HexAmerous/issues/20
+	{
+		name: "published Assistants file citation en",
+		src:  "This example assumes that the \"code_interpreter\" is an enabled tool for the assistant【4:0†source】.",
+		want: "<p>This example assumes that the &quot;code_interpreter&quot; is an enabled tool for the assistant<sup class=\"citation\" data-index=\"4:0\" data-source=\"source\">4:0</sup>.</p>\n",
+	},
 	{
 		name: "DeepSeek-R1 zh",
 		src: "" +

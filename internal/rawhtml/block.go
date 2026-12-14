@@ -84,7 +84,7 @@ func continueBlock(s *parser.BlockState, in parser.Line) bool {
 	if !isAccumulatorTag(tag) {
 		return false
 	}
-	if tag == accBlank && parser.IsBlank(line) {
+	if tag == accBlank && (parser.IsBlank(line) || s.EndsDelimitedContainer(in)) {
 		s.CloseLeaf()
 		return false
 	}

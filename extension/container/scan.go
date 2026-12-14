@@ -55,8 +55,19 @@ func finishOpen(src string, i int) (end int, self bool, ok bool) {
 	if i >= len(src) {
 		return 0, false, false
 	}
-	if src[i] == '>' {
+	switch src[i] {
+	case '>':
 		return i + 1, false, true
+	case '/':
+		if i+1 < len(src) && src[i+1] == '>' {
+			return i + 2, true, true
+		}
+		return 0, false, false
+	case ' ', '\t':
+		// Attributes must be separated from the tag name.
+	default:
+		// An autolink such as <think@example.com> is not a tag.
+		return 0, false, false
 	}
 	quote := byte(0)
 	for ; i < len(src); i++ {
@@ -71,6 +82,8 @@ func finishOpen(src string, i int) (end int, self bool, ok bool) {
 			continue
 		}
 		switch c {
+		case '<':
+			return 0, false, false
 		case '"', '\'':
 			quote = c
 		case '>':
@@ -112,31 +125,20 @@ func scanName(src string, i int) (string, int, bool) {
 	return src[i:j], j, true
 }
 
-func matchBlockLine(line string, c Containers) (name string, self bool, ok bool) {
+func matchBlockLine(line string, c Containers) (sp spec, closing, self, ok bool) {
 	i := blockIndent(line)
-	if i < 0 {
-		return "", false, false
+	if i < 0 || i >= len(line) || line[i] != '<' {
+		return spec{}, false, false, false
+	}
+	if end, name, closeTag := scanClose(line, i); closeTag {
+		sp, known := c.byName[name]
+		return sp, true, false, known && strings.TrimRight(line[end:], " \t") == ""
 	}
 	sc, ok := scanOpen(line, i, c)
-	if !ok {
-		return "", false, false
+	if !ok || strings.TrimRight(line[sc.end:], " \t") != "" {
+		return spec{}, false, false, false
 	}
-	if strings.TrimRight(line[sc.end:], " \t") != "" {
-		return "", false, false
-	}
-	return sc.name, sc.self, true
-}
-
-func isCloseLine(line, name string) bool {
-	i := blockIndent(line)
-	if i < 0 {
-		return false
-	}
-	end, got, ok := scanClose(line, i)
-	if !ok || got != name {
-		return false
-	}
-	return strings.TrimRight(line[end:], " \t") == ""
+	return c.byName[sc.name], false, sc.self, true
 }
 
 // blockIndent returns the index after at most three leading spaces, or -1 when

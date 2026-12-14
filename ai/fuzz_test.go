@@ -14,6 +14,7 @@ import (
 func FuzzProfile(f *testing.F) {
 	for _, s := range []string{
 		"<think>\nsecret\n</think>\n\nAnswer [1] and 【2†src】.\n",
+		"See 【1†src】 now",
 		"<reasoning>\\(x\\) and $y$</reasoning>\n",
 		"中文\n换行\n\n**注意：**这是重点\n",
 		"- [x] done\n\n| a |\n| - |\n| 1 |\n",
@@ -37,6 +38,16 @@ func FuzzProfile(f *testing.F) {
 		}
 		if streamed := stream(p, src, chunk); streamed != got {
 			t.Fatalf("strict stream mismatch\n src: %q\n got: %q\nwant: %q", src, streamed, got)
+		}
+		s := p.PatchStream()
+		var ops []mdflow.Patch
+		for rest := src; len(rest) > 0; {
+			n := min(chunk, len(rest))
+			ops = append(ops, s.Feed(rest[:n])...)
+			rest = rest[n:]
+		}
+		if patched := mdflow.ApplyPatches(append(ops, s.Finish()...)); patched != got {
+			t.Fatalf("patch replay mismatch\n src: %q\n got: %q\nwant: %q", src, patched, got)
 		}
 		sealed := stream(p, src, chunk, SealAfter())
 		if strings.Contains(strings.ToLower(sealed), "<script") {

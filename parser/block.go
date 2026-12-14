@@ -50,6 +50,7 @@ const (
 	leafOrdinary openLeafKind = iota
 	leafFencedCode
 	leafIndentedCode
+	leafDiscarded
 )
 
 // openLeaf is the currently open leaf block: a paragraph, a fenced block, or an
@@ -74,10 +75,14 @@ type openLeaf struct {
 // BlockState is the block state machine's mutable state. Rules read and write
 // the container stack through it and emit events.
 type BlockState struct {
-	rules     *RuleSet
-	stack     []container
-	leaf      *openLeaf // points at leafStore while open, else nil
-	leafStore openLeaf  // the single leaf slot: at most one leaf is open at a
+	rules *RuleSet
+	stack []container
+	// Exclusive stack ends of adjacent, prefix-free container runs.
+	// Matching a line skips an entire run, regardless of nesting depth.
+	delimitedEnds []int
+	discarding    bool      // this isolated block parser cannot emit into the parent
+	leaf          *openLeaf // points at leafStore while open, else nil
+	leafStore     openLeaf  // the single leaf slot: at most one leaf is open at a
 	// time, so the whole document reuses one, and its lines
 	// backing array with it
 	seq    int
@@ -111,6 +116,8 @@ func (s *BlockState) reset(rules *RuleSet) {
 	s.speculativeInline = false
 	clear(s.stack)
 	s.stack = s.stack[:0]
+	s.delimitedEnds = s.delimitedEnds[:0]
+	s.discarding = false
 	s.leaf = nil
 	lines := s.leafStore.lines
 	clear(lines)
@@ -134,13 +141,41 @@ func (s *BlockState) reset(rules *RuleSet) {
 // the next feedLine/closeAll. Every driver in this package does exactly that,
 // which buys us zero allocations per line.
 func (s *BlockState) feedLine(raw string) []token.BlockEvent {
-	clear(s.events)
-	s.events = s.events[:0]
-	s.references.input += int64(len(raw)) + 1
 	line := newBlockLine(normalizeSourceLine(raw))
 	if p := s.positions; p != nil {
 		p.beginLine(raw, line.raw)
 		p.rest = line
+	}
+
+	return s.feedBlockLine(line, len(raw))
+}
+
+// feedBlockLine accepts an already normalised line. Preserve its original
+// column when a containing rule has consumed part of a tab stop.
+func (s *BlockState) feedBlockLine(line blockLine, sourceBytes int) []token.BlockEvent {
+	clear(s.events)
+	s.events = s.events[:0]
+	s.references.input += int64(sourceBytes) + 1
+	// A suppressed subtree still needs the block grammar (including fences
+	// and list indentation), but its events and definitions stay isolated.
+	if s.leaf != nil && s.leaf.kind == leafDiscarded {
+		child := s.leaf.scratch.(*BlockState)
+		rest, matched, _ := s.matchPrefix(line)
+		if matched < len(s.stack) {
+			if s.continuesParagraphLazily(rest, matched, child.leaf) {
+				child.appendParagraphLine(rest.Text())
+				return s.events
+			}
+			s.closeLeaf()
+			s.closeContainersFrom(matched)
+			s.continueLine(rest)
+		} else {
+			child.feedBlockLine(rest, len(rest.raw)-rest.off+int(rest.pad))
+			if len(child.stack) == 0 {
+				s.closeLeaf()
+			}
+		}
+		return s.events
 	}
 
 	// Fenced code wins: while the container prefix still matches, the line is
@@ -199,7 +234,7 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 		}
 	}
 	if matched < len(s.stack) {
-		if s.continuesParagraphLazily(rest, matched) {
+		if s.continuesParagraphLazily(rest, matched, s.leaf) {
 			if p := s.positions; p != nil {
 				p.rest = rest
 			}
@@ -354,7 +389,13 @@ func (s *BlockState) matchPrefix(line blockLine) (rest blockLine, matched, blank
 	if line.blank() {
 		blankFrom = 0
 	}
-	for i := range s.stack {
+	for i, group := 0, 0; i < len(s.stack); i++ {
+		if s.stack[i].delimited() {
+			matched = s.delimitedEnds[group]
+			group++
+			i = matched - 1
+			continue
+		}
 		r, ok := continueContainer(&s.stack[i], rest)
 		if !ok {
 			return rest, i, blankFrom
@@ -375,8 +416,8 @@ func (s *BlockState) matchPrefix(line blockLine) (rest blockLine, matched, blank
 // not all match still belongs to the open paragraph. CommonMark permits that
 // omission only for non-blank paragraph continuation text; a line that can
 // start an interrupting block closes the unmatched containers instead.
-func (s *BlockState) continuesParagraphLazily(line blockLine, matched int) bool {
-	if s.leaf == nil || s.leaf.node != token.Paragraph || line.blank() {
+func (s *BlockState) continuesParagraphLazily(line blockLine, matched int, leaf *openLeaf) bool {
+	if leaf == nil || leaf.node != token.Paragraph || line.blank() {
 		return false
 	}
 	// Once a list container matched but its current item did not, any valid
