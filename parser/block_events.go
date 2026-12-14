@@ -3,6 +3,7 @@ package parser
 import (
 	"strings"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -47,6 +48,7 @@ func (s *BlockState) pushContainer(c container) {
 		s.listDepth++
 	}
 	if c.node == token.ListItem {
+		c.openEvent = len(s.held)
 		c.parentList = len(s.stack) - 1
 		if c.parentList >= 0 {
 			parent := &s.stack[c.parentList]
@@ -68,6 +70,14 @@ func (s *BlockState) closeContainersFrom(idx int) {
 		c := s.stack[len(s.stack)-1]
 		if c.node == token.ListItem && (c.pending || c.descendant) && c.parentList >= 0 && c.parentList < len(s.stack)-1 {
 			s.stack[c.parentList].separated = true
+		}
+		if c.delimited() {
+			last := len(s.delimitedEnds) - 1
+			if len(s.stack) > 1 && s.stack[len(s.stack)-2].delimited() {
+				s.delimitedEnds[last]--
+			} else {
+				s.delimitedEnds = s.delimitedEnds[:last]
+			}
 		}
 		s.stack[len(s.stack)-1] = container{}
 		s.stack = s.stack[:len(s.stack)-1]
@@ -202,6 +212,10 @@ func (s *BlockState) closeLeaf() {
 	// neither double-emits nor recurses.
 	lf := s.leaf
 	s.leaf = nil
+	if lf.kind == leafDiscarded {
+		s.releaseLeafSlot(lf.lines)
+		return
+	}
 	if fn := s.rules.finalisers[lf.tag]; fn != nil {
 		lines := lf.lines
 		if tail := s.previewTail; tail != nil {
@@ -251,7 +265,20 @@ func (s *BlockState) releaseLeafSlot(lines []string) {
 // a paragraph while registering each definition in document scope. It never
 // examines non-paragraph leaves, so code and raw HTML remain literal.
 func (s *BlockState) stripReferenceDefinitions(content string) string {
-	consumed := scanReferenceDefinitionPrefix(content, &s.references)
+	if s.listDefinitions == nil || !s.InListItem() || !mayStartReferenceDefinition(content) {
+		return content[scanReferenceDefinitionPrefix(content, &s.references):]
+	}
+	// Definitions can make a list loose even though a definition-only
+	// paragraph does not produce an event. Capture one actual definition
+	// before container prefixes and item ownership are lost.
+	var first drive.ListDefinition
+	consumed := readReferenceDefinitions(content, &s.references, &first)
+	if consumed == len(content) && first.Source != "" {
+		seq := s.seq + s.top().openEvent
+		if _, exists := s.listDefinitions[seq]; !exists {
+			s.listDefinitions[seq] = first
+		}
+	}
 	return content[consumed:]
 }
 
@@ -309,6 +336,8 @@ func (s *BlockState) cloneTail(held, lines int) *BlockState {
 		out.document = &document
 	}
 	out.stack = append([]container(nil), s.stack...)
+	out.delimitedEnds = append([]int(nil), s.delimitedEnds...)
+	out.discarding = s.discarding
 	if held > 0 {
 		for i := range out.stack {
 			c := &out.stack[i]
@@ -317,7 +346,10 @@ func (s *BlockState) cloneTail(held, lines int) *BlockState {
 	}
 	out.held = append([]token.BlockEvent(nil), s.held[held:]...)
 	if s.leaf != nil {
-		out.leafStore = *s.leaf // scratch is immutable after StartAccumulator
+		out.leafStore = *s.leaf // extension scratch is immutable after StartAccumulator
+		if s.leaf.kind == leafDiscarded {
+			out.leafStore.scratch = s.leaf.scratch.(*BlockState).clone()
+		}
 		out.leafStore.lines = append([]string(nil), s.leaf.lines[lines:]...)
 		out.leaf = &out.leafStore
 	}

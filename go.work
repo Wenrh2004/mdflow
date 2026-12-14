@@ -2,14 +2,18 @@ go 1.26.0
 
 use (
 	.
+	./ai
 	./all
 	./bench
 	./extension/alert
 	./extension/autolink
+	./extension/citation
 	./extension/cjk
+	./extension/container
 	./extension/footnote
 	./extension/gfm
 	./extension/hashtag
+	./extension/lark
 	./extension/math
 	./extension/memos
 	./extension/rawhtml
@@ -19,3 +23,22 @@ use (
 	./extension/tasklist
 	./extension/typography
 )
+
+// These versions are not tagged yet. A new module's requirement of v0.1.0 is
+// looked up as a tag unless the workspace names that version; use alone does
+// not. The replaces cover the ai profile and the modules its go.mod requires.
+replace github.com/Wenrh2004/mdflow/ai v0.1.0 => ./ai
+
+replace github.com/Wenrh2004/mdflow/extension/citation v0.1.0 => ./extension/citation
+
+replace github.com/Wenrh2004/mdflow/extension/cjk v0.1.0 => ./extension/cjk
+
+replace github.com/Wenrh2004/mdflow/extension/container v0.1.0 => ./extension/container
+
+replace github.com/Wenrh2004/mdflow/extension/footnote v0.1.0 => ./extension/footnote
+
+replace github.com/Wenrh2004/mdflow/extension/gfm v0.1.0 => ./extension/gfm
+
+replace github.com/Wenrh2004/mdflow/extension/math v0.1.0 => ./extension/math
+
+replace github.com/Wenrh2004/mdflow/extension/rawhtml v0.1.0 => ./extension/rawhtml

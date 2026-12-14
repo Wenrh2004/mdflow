@@ -273,7 +273,7 @@ func TestTextAndHeadings(t *testing.T) {
 	if got, want := p.Text("a\\\nb\n"), "a\nb"; got != want {
 		t.Errorf("Text hard break: got %q want %q", got, want)
 	}
-	if got, want := p.Headings("a\\\nb\n===\n"), []mdflow.Heading{{Level: 1, Text: "a\nb"}}; !slices.Equal(got, want) {
+	if got, want := p.Headings("a\\\nb\n===\n"), []mdflow.Heading{{Level: 1, Text: "a\nb", ID: "a-b"}}; !slices.Equal(got, want) {
 		t.Errorf("Headings hard break: got %+v want %+v", got, want)
 	}
 }

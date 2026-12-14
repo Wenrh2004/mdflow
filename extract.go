@@ -12,6 +12,7 @@ import (
 // The extraction terminals: read a document for its structure or its words
 // rather than rendering it. Blocks yields block structure without inline
 // parsing; Text and Headings walk the unified stream once and collect.
+// Code blocks, tables and retrieval chunks live beside them.
 
 // Blocks returns block structure only, without expanding inline content. Leaf
 // contents are the raw, unparsed text — useful for outlines, indexing and
@@ -67,16 +68,17 @@ func collectText(seq iter.Seq[Event]) string {
 }
 
 // Headings extracts the document outline in one pass, without rendering.
-func (p *Parser) Headings(src string) []Heading { return collectHeadings(p.Events(src)) }
+func (p *Parser) Headings(src string) []Heading { return p.collectHeadings(p.Events(src)) }
 
 // collectHeadings is the event-stream half of Headings, shared with
 // HeadingsContext.
-func collectHeadings(seq iter.Seq[Event]) []Heading {
+func (p *Parser) collectHeadings(seq iter.Seq[Event]) []Heading {
 	var (
 		out  []Heading
 		cur  Heading
 		open bool
 		buf  strings.Builder
+		ids  Slugger
 	)
 	for e := range seq {
 		switch {
@@ -85,6 +87,7 @@ func collectHeadings(seq iter.Seq[Event]) []Heading {
 			buf.Reset()
 		case e.Type == LeaveEvent && e.Node == token.Heading && open:
 			cur.Text = buf.String()
+			cur.ID = p.headingID(&ids, cur.Text)
 			out = append(out, cur)
 			open = false
 		case open && (e.Type == TextEvent || e.Type == CodeEvent):

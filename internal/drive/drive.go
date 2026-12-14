@@ -15,6 +15,15 @@ package drive
 
 import "github.com/Wenrh2004/mdflow/token"
 
+// ListDefinition retains one otherwise invisible, definition-only block.
+// Source is the original definition without the surrounding list or quote
+// prefixes. Label is empty for a shadowed definition.
+type ListDefinition struct {
+	Source, Label, Dest, Title string
+	Kind                       token.Node // matching link or image, if any
+	Ordinal                    int        // one-based among nodes of that kind in the original paragraph
+}
+
 // Block is one document's block state machine, plus the inline phase that
 // runs against its reference definitions.
 type Block interface {
@@ -32,6 +41,9 @@ type Block interface {
 	SealReferences()
 	// SealLinkReferences closes only core definitions for the batch fast path.
 	SealLinkReferences()
+	// CaptureListDefinitions records the first definition-only block of
+	// each list item by its opening Seq, for Markdown export only.
+	CaptureListDefinitions(map[int]ListDefinition)
 	// HeldCount is the number of held events whose positions can be cached.
 	HeldCount() int
 	// ReferenceFingerprint is an order-independent hash of every definition.
@@ -49,6 +61,9 @@ type Block interface {
 	PrepareProvisional()
 	// Reset rewinds the machine for reuse from a pool.
 	Reset()
+	// AtDocumentRest reports whether no container, leaf, or held container
+	// event is open. The next source line is then a new top-level block.
+	AtDocumentRest() bool
 }
 
 // PatchBlock is the read-only frontier used by an explicitly enabled patch
