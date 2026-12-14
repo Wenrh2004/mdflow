@@ -41,6 +41,10 @@ func (d *blockDriver) Clone() drive.Block                      { return (*blockD
 func (d *blockDriver) Reset()                                  { d.state().reset(d.rules) }
 func (d *blockDriver) AtDocumentRest() bool                    { return d.state().atDocumentRest() }
 
+func (d *blockDriver) CaptureListDefinitions(defs map[int]drive.ListDefinition) {
+	d.listDefinitions = defs
+}
+
 func (d *blockDriver) PatchState() drive.PatchState {
 	view := drive.PatchState{Seq: d.seq, Depth: len(d.stack), Held: d.held}
 	if lf := d.leaf; lf != nil {

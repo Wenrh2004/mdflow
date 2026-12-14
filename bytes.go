@@ -52,3 +52,24 @@ func (p *Parser) TextBytes(src []byte) string { return p.Text(asString(src)) }
 
 // HeadingsBytes is [Parser.Headings] for a []byte source.
 func (p *Parser) HeadingsBytes(src []byte) []Heading { return p.Headings(asString(src)) }
+
+// CodeBlocksBytes is [Parser.CodeBlocks] for a []byte source. The sequence
+// aliases src; see the aliasing contract on this file.
+func (p *Parser) CodeBlocksBytes(src []byte) iter.Seq[CodeBlock] {
+	return p.CodeBlocks(asString(src))
+}
+
+// TablesBytes is [Parser.Tables] for a []byte source. The sequence aliases src.
+func (p *Parser) TablesBytes(src []byte) iter.Seq[Table] { return p.Tables(asString(src)) }
+
+// MarkdownBytes is [Parser.Markdown] for a []byte source.
+func (p *Parser) MarkdownBytes(src []byte) string { return p.Markdown(asString(src)) }
+
+// MdastBytes is [Parser.Mdast] for a []byte source.
+func (p *Parser) MdastBytes(src []byte) ([]byte, error) { return p.Mdast(asString(src)) }
+
+// ChunksBytes is [Parser.Chunks] for a []byte source. Each chunk's Text
+// aliases src; see the aliasing contract on this file.
+func (p *Parser) ChunksBytes(src []byte, budget int, counter TokenCounter) iter.Seq[Chunk] {
+	return p.Chunks(asString(src), budget, counter)
+}

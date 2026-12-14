@@ -71,6 +71,27 @@ func ExampleParser_Stream_provisional() {
 	// </blockquote>
 }
 
+// ExampleParser_CodeBlocks prints the language, the info-string remainder and
+// the body of each code block. An unclosed final fence is included.
+func ExampleParser_CodeBlocks() {
+	src := "```go title\nfmt.Println(1)\n```\n"
+	for block := range mdflow.CodeBlocks(src) {
+		fmt.Printf("%s [%s] %q\n", block.Language, block.Meta, block.Body)
+	}
+	// Output:
+	// go [title] "fmt.Println(1)\n"
+}
+
+// ExampleParser_Markdown serialises a document back to Markdown. With no
+// middleware, rendering that result to HTML matches rendering the original.
+func ExampleParser_Markdown() {
+	fmt.Print(mdflow.Markdown("## Title\n\n*hi*\n"))
+	// Output:
+	// ## Title
+	//
+	// *hi*
+}
+
 func ExampleParser_Headings() {
 	src := "# Intro\n\ntext\n\n## Setup\n\n### Requirements\n"
 	for _, h := range mdflow.New().Headings(src) {

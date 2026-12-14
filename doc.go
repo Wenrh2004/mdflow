@@ -101,6 +101,10 @@
 // predicate — table.IsTable, math.IsMath — while [Tagged] and [TaggedLeaf] build
 // one for any tag, including one your own capability defines.
 //
+// [Parser.CodeBlocks], [Parser.Tables], [Parser.Chunks], [Parser.Markdown] and
+// [Parser.Mdast] read that same stream: code blocks and GFM tables, a
+// heading-aware chunker, a Markdown serialiser, and mdast JSON.
+//
 // # Concurrency
 //
 // A [Parser] is immutable and safe for concurrent use, so the way to use many
