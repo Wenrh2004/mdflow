@@ -3,8 +3,8 @@ package lark
 import "strings"
 
 // codeLanguage maps a Markdown info string onto the published CodeLanguage
-// enumeration. The enumeration has no Mermaid value; mermaid fences are
-// boards, and the caller checks that before using this map.
+// enumeration. The enumeration has no Mermaid value, so a mermaid fence is
+// treated like any other unrecognised info string.
 //
 // Names are the published labels, compared case-insensitively, plus usual
 // Markdown aliases for those same labels (js for JavaScript, py for Python,
@@ -28,8 +28,6 @@ func infoToken(info string) string {
 	}
 	return strings.ToLower(info)
 }
-
-func isMermaid(info string) bool { return infoToken(info) == "mermaid" }
 
 // Published CodeLanguage values. Aliases are listed next to the label they
 // name. https://open.feishu.cn/document/docs/docs/data-structure/block

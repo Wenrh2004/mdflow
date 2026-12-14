@@ -82,7 +82,6 @@ const (
 	kindImage
 	kindTable
 	kindCell
-	kindBoard
 )
 
 type style struct {
@@ -528,10 +527,9 @@ func (c *conv) finishCode() {
 	body := strings.TrimSuffix(c.codeBody.String(), "\n")
 	info := c.codeInfo
 	c.mode = modeNone
-	if isMermaid(info) {
-		c.append(&node{kind: kindBoard, code: body})
-		return
-	}
+	// Mermaid is not in the published CodeLanguage enumeration, so it is an
+	// ordinary code block with language omitted, the same as any other
+	// unrecognised info string.
 	c.append(&node{kind: kindCode, code: body, language: codeLanguage(info)})
 }
 
@@ -696,9 +694,8 @@ func encodeURL(raw string) string {
 }
 
 type builder struct {
-	doc    Document
-	boards []WhiteboardSyntax
-	n      int
+	doc Document
+	n   int
 }
 
 func build(root *node) Result {
@@ -709,7 +706,7 @@ func build(root *node) Result {
 	for _, ch := range root.children {
 		b.emit(ch, "")
 	}
-	return Result{Document: b.doc, Whiteboards: b.boards}
+	return Result{Document: b.doc}
 }
 
 func (b *builder) nextID() string {
@@ -761,15 +758,6 @@ func (b *builder) emit(n *node, parent string) string {
 		}
 	case kindCell:
 		block.TableCell = &TableCell{}
-	case kindBoard:
-		block.Board = &Board{}
-		b.boards = append(b.boards, WhiteboardSyntax{
-			BlockID:      id,
-			PlantUMLCode: n.code,
-			StyleType:    BoardStyleNodes,
-			SyntaxType:   SyntaxMermaid,
-			DiagramType:  DiagramAuto,
-		})
 	}
 	idx := len(b.doc.Blocks)
 	b.doc.Blocks = append(b.doc.Blocks, block)
@@ -813,8 +801,6 @@ func blockTypeOf(n *node) int {
 		return BlockTable
 	case kindCell:
 		return BlockTableCell
-	case kindBoard:
-		return BlockBoard
 	default:
 		return BlockText
 	}

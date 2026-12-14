@@ -49,38 +49,18 @@ as PlainText.
 
 ## Mermaid
 
-A fenced code block whose info word is `mermaid` (any case) becomes a board
-block, `block_type` 43. The published board BlockData is `token`, `align`,
-`width`, and `height`. `token` is read-only and generated when a board is
-created. `width` and `height` are optional and calculated when omitted. The
-block is therefore `{}`.
+A fenced code block whose info word is `mermaid` (any case) is a code block,
+`block_type` 14. The fence body is the code text, with one trailing newline
+removed, the same as any other fence. The published `CodeLanguage` enumeration
+has no Mermaid value, so `style.language` is omitted. It is not reported as
+PlainText, and this package does not emit a board block.
 
-The diagram source is `result.Whiteboards`, one entry per board. Marshaling
-an entry gives the JSON body of
-[whiteboard syntactic parse](https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/board-v1/whiteboard-node/create_plantuml):
+## Gaps
 
-| Field | Value | Basis |
-| --- | --- | --- |
-| `plant_uml_code` | the fence body, with one trailing newline removed | the published request field, used for both PlantUML and Mermaid |
-| `syntax_type` | `2` | Mermaid analysis |
-| `diagram_type` | `0` | the parse API says Mermaid passes 0 |
-| `style_type` | `1` | artboard style (parsed into whiteboard nodes). `2` is documented as PlantUML-only |
+The published block schema does not list a code language for Mermaid, so the
+diagram source stays in the code block. This package does not call Lark APIs.
 
-`BlockID` ties that body to the local board block and is not part of the
-request. `whiteboard_id` is a path parameter the server assigns; this package
-does not invent one. An empty fence is still emitted. The parse API requires
-`plant_uml_code` length 1–1000000, so an empty body is not a valid request.
-
-## What the public docs do not determine
-
-The [whiteboard node schema](https://open.feishu.cn/document/docs/board-v1/data-structure)
-lists node types (`composite_shape`, `text_shape`, `connector`, and the rest)
-and their fields. It does not say which node, shape, coordinates, or connector
-a Mermaid statement becomes. The parse API accepts the syntax and returns a
-created node id; it does not publish the mapping. This package does not emit
-whiteboard nodes and does not add fields the block schema does not list.
-
-Other gaps, from the same docs:
+Other gaps:
 
 - Image `token`, `width`, and `height` are left unset. The convert API fills
   the pixel size after fetching the image. The URL is only in

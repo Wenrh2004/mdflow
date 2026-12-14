@@ -104,10 +104,10 @@ The `bench` module is not published.
   is dropped. `mdflow.New`, `gfm.GFM`, `memos.Memos`, and `all.New` leave it
   disabled. Unicode width and emoji-presentation data are from Unicode 17.0.0.
 - Opt-in `extension/lark`. `lark.Convert` writes Feishu/Lark document blocks
-  in the public docx block schema. A fenced `mermaid` block becomes a board
-  block (`block_type` 43) plus the whiteboard syntactic-parse request body.
-  The module does not call Lark APIs and does not expand Mermaid into
-  whiteboard nodes. The core module does not import it.
+  in the public docx block schema. A fenced `mermaid` block is a code block
+  (`block_type` 14) with `language` omitted, because the published
+  code-language enumeration has no Mermaid value. The module does not call
+  Lark APIs. The core module does not import it.
 
 ### Security
 

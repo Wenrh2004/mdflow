@@ -638,9 +638,9 @@ planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9) should 
 
 **Lark / Feishu document blocks** are an opt-in module,
 [`extension/lark`](extension/lark). `lark.Convert` writes the public docx
-block schema. A fenced `mermaid` block becomes a board block (`block_type` 43)
-plus the whiteboard syntactic-parse request body. The module does not call
-Lark APIs and does not expand Mermaid into whiteboard nodes. `mdflow.New()`
+block schema. A fenced `mermaid` block is a code block (`block_type` 14)
+with `language` omitted, because the published code-language enumeration has
+no Mermaid value. The module does not call Lark APIs. `mdflow.New()`
 and `all.New()` do not include it, and the core module does not import it.
 
 ### Two deliberate differences from gomark

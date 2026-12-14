@@ -20,7 +20,6 @@ const (
 	BlockTable          = 31
 	BlockTableCell      = 32
 	BlockQuoteContainer = 34
-	BlockBoard          = 43
 )
 
 // Align values from the published Align enumeration.
@@ -28,19 +27,6 @@ const (
 	AlignLeft   = 1
 	AlignCenter = 2
 	AlignRight  = 3
-)
-
-// Values for the whiteboard syntactic parse request.
-// https://open.feishu.cn/document/ukTMukTMukTM/uUDN04SN0QjL1QDN/board-v1/whiteboard-node/create_plantuml
-const (
-	// SyntaxMermaid is syntax_type 2, "Mermaid analysis".
-	SyntaxMermaid = 2
-	// DiagramAuto is diagram_type 0. The parse API says Mermaid passes 0.
-	DiagramAuto = 0
-	// BoardStyleNodes is style_type 1, "artboard style": the server parses
-	// the syntax into whiteboard nodes. style_type 2 is documented as
-	// PlantUML-only ("classic style").
-	BoardStyleNodes = 1
 )
 
 // Document is the data object returned by the convert API.
@@ -83,7 +69,6 @@ type Block struct {
 	Table          *Table          `json:"table,omitempty"`
 	TableCell      *TableCell      `json:"table_cell,omitempty"`
 	QuoteContainer *QuoteContainer `json:"quote_container,omitempty"`
-	Board          *Board          `json:"board,omitempty"`
 }
 
 // Text is the BlockData of page, text, heading, bullet, ordered, code, quote,
@@ -178,33 +163,8 @@ type TableCell struct{}
 // A blockquote whose only child is a paragraph is a quote block instead.
 type QuoteContainer struct{}
 
-// Board is the published BlockData of a board block (block_type 43).
-// Token is read-only and generated when a board is created. Width and height
-// are optional and are calculated by the client when omitted. A local
-// conversion therefore leaves every field unset.
-type Board struct {
-	Token  string `json:"token,omitempty"`
-	Align  int    `json:"align,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-}
-
-// WhiteboardSyntax is the JSON body of the whiteboard syntactic parse API
-// for one Mermaid diagram. BlockID selects the local board block and is not
-// part of that body. whiteboard_id is a path parameter the server assigns
-// when the board exists; this package does not invent one.
-type WhiteboardSyntax struct {
-	BlockID      string `json:"-"`
-	PlantUMLCode string `json:"plant_uml_code"`
-	StyleType    int    `json:"style_type"`
-	SyntaxType   int    `json:"syntax_type"`
-	DiagramType  int    `json:"diagram_type"`
-}
-
 // Result is a local conversion.
 // Document matches the convert API's data object.
-// Whiteboards is not a field of that object.
 type Result struct {
-	Document    Document
-	Whiteboards []WhiteboardSyntax
+	Document Document
 }

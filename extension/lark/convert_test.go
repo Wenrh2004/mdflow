@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
-	"strings"
 	"testing"
 )
 
 func TestEmpty(t *testing.T) {
 	got := Convert("")
-	if len(got.Document.Blocks) != 0 || len(got.Document.FirstLevelBlockIDs) != 0 || len(got.Whiteboards) != 0 {
-		t.Fatalf("empty: %+v", got)
+	if len(got.Document.Blocks) != 0 || len(got.Document.FirstLevelBlockIDs) != 0 {
+		t.Fatalf("empty: %+v", got.Document)
 	}
 	raw, err := json.Marshal(got.Document)
 	if err != nil {
@@ -156,45 +155,40 @@ func TestCodeLanguage(t *testing.T) {
 	}
 }
 
-func TestMermaidBoard(t *testing.T) {
-	src := "```mermaid\ngraph TD\n  A-->B\n```\n\n```Mermaid title\nsequenceDiagram\n```\n\n```go\npackage p\n```\n"
+func TestMermaidIsCode(t *testing.T) {
+	src := "```mermaid\ngraph TD\n  A-->B\n```\n\n```Mermaid title\nsequenceDiagram\n```\n"
 	got := Convert(src)
 	doc := got.Document
-	if len(got.Whiteboards) != 2 {
-		t.Fatalf("whiteboards %+v\n%s", got.Whiteboards, mustJSON(doc))
+	if len(doc.Blocks) != 2 {
+		t.Fatalf("%s", mustJSON(doc))
 	}
-	if doc.Blocks[0].BlockType != BlockBoard || doc.Blocks[1].BlockType != BlockBoard || doc.Blocks[2].BlockType != BlockCode {
-		t.Fatalf("types %v", blockTypes(doc))
+	for i, body := range []string{"graph TD\n  A-->B", "sequenceDiagram"} {
+		block := doc.Blocks[i]
+		if block.BlockType != BlockCode {
+			t.Fatalf("block %d type %d", i, block.BlockType)
+		}
+		if block.Code == nil || block.Code.Elements[0].TextRun.Content != body {
+			t.Fatalf("block %d body %s", i, mustJSON(block))
+		}
+		raw, err := json.Marshal(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if block.Code.Style == nil || block.Code.Style.Language != 0 || bytes.Contains(raw, []byte(`"language"`)) || bytes.Contains(raw, []byte(`"board"`)) {
+			t.Fatalf("language or board present: %s", raw)
+		}
 	}
-	raw, err := json.Marshal(doc.Blocks[0].Board)
+	docRaw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(raw) != "{}" {
-		t.Fatalf("board BlockData %s", raw)
-	}
-	docRaw := mustJSON(doc)
-	for _, forbidden := range []string{"plant_uml_code", "composite_shape", "node_id", "mermaid", "graph TD", "token", "width", "height"} {
+	for _, forbidden := range []string{`"block_type":43`, "plant_uml_code", "composite_shape"} {
 		if bytes.Contains(docRaw, []byte(forbidden)) {
 			t.Fatalf("document contains %q: %s", forbidden, docRaw)
 		}
 	}
-	if got.Whiteboards[0].BlockID != doc.Blocks[0].BlockID ||
-		got.Whiteboards[0].PlantUMLCode != "graph TD\n  A-->B" ||
-		got.Whiteboards[0].SyntaxType != SyntaxMermaid ||
-		got.Whiteboards[0].DiagramType != DiagramAuto ||
-		got.Whiteboards[0].StyleType != BoardStyleNodes {
-		t.Fatalf("syntax %+v", got.Whiteboards[0])
-	}
-	body, err := json.Marshal(got.Whiteboards[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(body, []byte("block_id")) || !bytes.Contains(body, []byte(`"syntax_type":2`)) || !bytes.Contains(body, []byte(`"diagram_type":0`)) {
-		t.Fatalf("request body %s", body)
-	}
-	if got.Whiteboards[1].PlantUMLCode != "sequenceDiagram" {
-		t.Fatalf("second diagram %q", got.Whiteboards[1].PlantUMLCode)
+	if !bytes.Contains(docRaw, []byte("graph TD")) {
+		t.Fatal("fence body missing from the code block")
 	}
 }
 
@@ -278,12 +272,12 @@ func TestInlineImageAndNestedMermaid(t *testing.T) {
 	if len(item.Children) != 1 {
 		t.Fatalf("item %s", mustJSON(got.Document))
 	}
-	board := blockByID(t, got.Document, item.Children[0])
-	if board.BlockType != BlockBoard || board.ParentID != item.BlockID {
-		t.Fatalf("board %s", mustJSON(board))
+	code := blockByID(t, got.Document, item.Children[0])
+	if code.BlockType != BlockCode || code.ParentID != item.BlockID {
+		t.Fatalf("code %s", mustJSON(code))
 	}
-	if len(got.Whiteboards) != 1 || got.Whiteboards[0].BlockID != board.BlockID || got.Whiteboards[0].PlantUMLCode != "graph TD" {
-		t.Fatalf("syntax %+v", got.Whiteboards)
+	if code.Code == nil || code.Code.Style == nil || code.Code.Style.Language != 0 || code.Code.Elements[0].TextRun.Content != "graph TD" {
+		t.Fatalf("mermaid code %s", mustJSON(code))
 	}
 }
 
@@ -357,24 +351,4 @@ func mustJSON(v any) []byte {
 		return []byte(err.Error())
 	}
 	return raw
-}
-
-func TestNoUnpublishedBoardFields(t *testing.T) {
-	got := Convert("```mermaid\nA-->B\n```\n")
-	var obj map[string]any
-	if err := json.Unmarshal(mustJSON(got.Document.Blocks[0]), &obj); err != nil {
-		t.Fatal(err)
-	}
-	board, _ := obj["board"].(map[string]any)
-	if len(board) != 0 {
-		t.Fatalf("board fields %v", board)
-	}
-	for _, key := range []string{"text", "code", "diagram", "nodes"} {
-		if _, ok := obj[key]; ok {
-			t.Fatalf("block has %s", key)
-		}
-	}
-	if strings.Contains(string(mustJSON(got.Document)), "A-->B") {
-		t.Fatal("diagram source was copied into the document")
-	}
 }
