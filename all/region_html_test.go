@@ -29,3 +29,22 @@ func TestBundledRegionHTMLMatchesEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestRegionKeepsExtensionWhitespace(t *testing.T) {
+	p := all.New()
+	for _, tc := range []struct{ input, canonical string }{
+		{"\u3000$$\nx\n$$\n", "$$\nx\n$$\n"},
+		{"\u00a0![[foo]]\n", "![[foo]]\n"},
+		{"A | B\n\f---|---\n1 | 2\n", "A | B\n---|---\n1 | 2\n"},
+		{"A | B\n \v---|---\n1 | 2\n", "A | B\n---|---\n1 | 2\n"},
+	} {
+		want := p.HTML(tc.canonical)
+		s := p.Stream()
+		if got := s.Feed(tc.input) + s.Finish(); got != want {
+			t.Errorf("Stream(%q) = %q, want %q", tc.input, got, want)
+		}
+		if got := p.HTML(tc.input); got != want {
+			t.Errorf("HTML(%q) = %q, want %q", tc.input, got, want)
+		}
+	}
+}

@@ -481,8 +481,8 @@ func (s *BlockState) continueLine(rest blockLine) {
 			}
 		}
 		indent, first := rest.lead()
-		for _, cr := range s.rules.containerRules {
-			if !mayStart(cr, indent, first) {
+		for i, cr := range s.rules.containerRules {
+			if !s.rules.region.containers[i].mayStart(indent, first) {
 				continue
 			}
 			if r, ok := openContainerRule(cr, s, rest); ok {
@@ -506,40 +506,12 @@ func (s *BlockState) continueLine(rest blockLine) {
 	}
 
 	indent, first := rest.lead()
-	for _, lr := range s.rules.leafRules {
-		if mayStart(lr, indent, first) && openLeafRule(lr, s, rest) {
+	for i, lr := range s.rules.leafRules {
+		if s.rules.region.leaves[i].mayStart(indent, first) && openLeafRule(lr, s, rest) {
 			return
 		}
 	}
 	openLeafRule(s.rules.paragraph, s, rest)
-}
-
-// blockStarter is the built-in form of [BlockStart]. Extension rules declare
-// the same fact with StartBytes. A rule that declares neither is tried on
-// every content byte.
-type blockStarter interface {
-	startsWith(c byte) bool
-}
-
-// mayStart reports whether rule r could open on a line with the given
-// indentation and first non-blank byte (0 for a blank line). Blank and
-// indented lines always reach the rule, which owns their subtler cases.
-func mayStart(r any, indent int, first byte) bool {
-	if first == 0 || indent >= 4 {
-		return true
-	}
-	if st, ok := r.(blockStarter); ok {
-		return st.startsWith(first)
-	}
-	if st, ok := r.(BlockStart); ok {
-		for _, b := range st.StartBytes() {
-			if b == first {
-				return true
-			}
-		}
-		return false
-	}
-	return true
 }
 
 var (
@@ -551,21 +523,11 @@ var (
 	fenceStartBytes      = []byte{'`', '~'}
 )
 
-func (blockquoteRule) startsWith(c byte) bool { return c == '>' }
-func (blockquoteRule) StartBytes() []byte     { return blockquoteStartBytes }
-func (listRule) startsWith(c byte) bool {
-	return c == '-' || c == '+' || c == '*' || '0' <= c && c <= '9'
-}
-func (listRule) StartBytes() []byte              { return listStartBytes }
-func (blankRule) startsWith(byte) bool           { return false }
-func (blankRule) StartBytes() []byte             { return nil }
-func (setextHeadingRule) startsWith(c byte) bool { return c == '=' || c == '-' }
-func (setextHeadingRule) StartBytes() []byte     { return setextStartBytes }
-func (thematicBreakRule) startsWith(c byte) bool { return c == '-' || c == '*' || c == '_' }
-func (thematicBreakRule) StartBytes() []byte     { return thematicStartBytes }
-func (atxHeadingRule) startsWith(c byte) bool    { return c == '#' }
-func (atxHeadingRule) StartBytes() []byte        { return atxStartBytes }
-func (fenceRule) startsWith(c byte) bool         { return c == '`' || c == '~' }
-func (fenceRule) StartBytes() []byte             { return fenceStartBytes }
-func (indentedCodeRule) startsWith(byte) bool    { return false }
-func (indentedCodeRule) StartBytes() []byte      { return nil }
+func (blockquoteRule) StartBytes() []byte    { return blockquoteStartBytes }
+func (listRule) StartBytes() []byte          { return listStartBytes }
+func (blankRule) StartBytes() []byte         { return nil }
+func (setextHeadingRule) StartBytes() []byte { return setextStartBytes }
+func (thematicBreakRule) StartBytes() []byte { return thematicStartBytes }
+func (atxHeadingRule) StartBytes() []byte    { return atxStartBytes }
+func (fenceRule) StartBytes() []byte         { return fenceStartBytes }
+func (indentedCodeRule) StartBytes() []byte  { return nil }

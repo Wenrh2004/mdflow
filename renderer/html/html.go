@@ -188,12 +188,10 @@ var (
 	headingClose = [7]string{"", "</h1>\n", "</h2>\n", "</h3>\n", "</h4>\n", "</h5>\n", "</h6>\n"}
 )
 
-// AllowsDirectPlainBlocks reports whether a paragraph or ATX heading of literal
-// text can be written with the built-in tags. A Text override replaces that
-// output, so the direct region path stays off.
+// AllowsDirectPlainBlocks reports whether every inline node written by
+// the direct paragraph and heading path still uses the built-in renderer.
 func (h *Renderer) AllowsDirectPlainBlocks() bool {
-	_, overridden := h.overrides[token.Text]
-	return !overridden
+	return h.overrides[token.Text] == nil && h.overrides[token.SoftBreak] == nil && h.overrides[token.HardBreak] == nil
 }
 
 // WriteEscaped writes s with CommonMark's HTML escapes and allocates nothing.
@@ -207,19 +205,9 @@ func WritePlainParagraphClose(w renderer.Writer) { w.WriteString("</p>\n") }
 
 // WritePlainHeading writes an ATX heading whose inline content is literal text.
 func (h *Renderer) WritePlainHeading(w renderer.Writer, level int, text string) {
-	h.WritePlainHeadingText(w, level, text, true)
-}
-
-// WritePlainHeadingText writes an ATX heading. When needsEscape is false, text
-// has no CommonMark HTML-escape byte and is copied through.
-func (h *Renderer) WritePlainHeadingText(w renderer.Writer, level int, text string, needsEscape bool) {
 	level = min(max(level, 1), 6)
 	w.WriteString(headingOpen[level])
-	if needsEscape {
-		writeEscaped(w, text)
-	} else {
-		w.WriteString(text)
-	}
+	writeEscaped(w, text)
 	w.WriteString(headingClose[level])
 }
 
@@ -295,9 +283,7 @@ func (h *Renderer) RenderInlines(w renderer.Writer, toks []token.Inline) {
 		case token.SoftBreak:
 			w.WriteByte('\n')
 		case token.HardBreak:
-			w.WriteString("<br")
-			h.CloseVoidElement(w)
-			w.WriteByte('\n')
+			h.WriteHardBreak(w)
 		case token.Emph:
 			w.WriteString(pick(!t.Close, "<em>", "</em>"))
 		case token.Strong:

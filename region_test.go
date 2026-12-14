@@ -1,6 +1,9 @@
 package mdflow
 
 import (
+	"context"
+	"github.com/Wenrh2004/mdflow/renderer"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -173,5 +176,59 @@ func TestDeclaredStartByteDoesNotSeeOtherLines(t *testing.T) {
 	hits = 0
 	if got := p.HTML("Zed\n"); hits != 1 || !strings.Contains(got, "<hr") {
 		t.Fatalf("Z rule missed its line: hits=%d html=%q", hits, got)
+	}
+}
+
+func TestRegionBreakOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		node token.Node
+		src  string
+	}{{token.SoftBreak, "a\nb"}, {token.HardBreak, "a  \nb"}} {
+		h := html.NewRenderer()
+		h.OverrideNode(tc.node, func(w renderer.Writer, _ token.Inline) { w.WriteString("BR") })
+		p := New(WithRenderer(h))
+		if got := p.HTML(tc.src); got != "<p>aBRb</p>\n" {
+			t.Errorf("HTML(%q)=%q", tc.src, got)
+		}
+		sameAsEvents(t, p, tc.src)
+	}
+}
+
+func TestRegionChecksCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, src := range []string{"", "text", "## title\r\n", "a\rb\rc\r"} {
+		if got, err := New().HTMLContext(ctx, src); got != "" || err != context.Canceled {
+			t.Errorf("%q: got %q, %v", src, got, err)
+		}
+	}
+}
+
+func BenchmarkRegionLineEndings(b *testing.B) {
+	p := New()
+	for _, tc := range []struct{ name, ending string }{{"LF", "\n"}, {"CRLF", "\r\n"}, {"CR", "\r"}, {"mixed", "\rabc\r\n"}} {
+		for _, n := range []int{10000, 20000, 40000, 80000} {
+			b.Run(tc.name+"/"+strconv.Itoa(n), func(b *testing.B) {
+				src := strings.Repeat("abc"+tc.ending, n)
+				b.SetBytes(int64(len(src)))
+				for b.Loop() {
+					p.HTML(src)
+				}
+			})
+		}
+	}
+}
+
+func TestDeclaredStarterInsideParagraph(t *testing.T) {
+	rules := parser.New()
+	hits := 0
+	rules.AddLeafRule(countingRule{hits: &hits, start: 'Z'})
+	p := NewWith(rules, html.NewRenderer())
+	// ParagraphInterruptor is optional. Open still sees this line at the
+	// document level, even without that lazy-continuation capability.
+	const src = "Plain\nZed\n"
+	const want = "<p>Plain</p>\n<hr />\n"
+	if got := p.HTML(src); got != want || hits != 1 {
+		t.Errorf("got %q hits %d want %q", got, hits, want)
 	}
 }

@@ -21,44 +21,72 @@ const (
 	RegionMachine
 )
 
-// regionIndex is the start-byte summary of every registered block rule.
-type regionIndex struct {
-	structural  [256]bool
-	rewrite     [256]bool
-	rewriters   []ParagraphRewriter
-	hashBlocked bool
-	anyByte     bool
+// Compile rule declarations when building a rule set. Normal dispatch and region
+// classification must not carry independent lists of the same markers.
+type blockStartSet [4]uint64
+
+func (set *blockStartSet) mayStart(indent int, first byte) bool {
+	// Blank lines, indentation and non-ASCII padding need the rule's own
+	// whitespace handling. Undeclared rules have every bit set.
+	return first == 0 || indent >= 4 || set[first/64]&(uint64(1)<<(first%64)) != 0
 }
 
-func (idx *regionIndex) add(rule any) {
+// regionIndex is the start-byte summary of every registered block rule.
+type regionIndex struct {
+	containers, leaves []blockStartSet
+	structural         [256]bool
+	opaque             [256]bool
+	rewrite            [256]bool
+	rewriters          []ParagraphRewriter
+	hashBlocked        bool
+	anyByte            bool
+}
+
+func (idx *regionIndex) add(rule any) (set blockStartSet) {
 	starter, ok := rule.(BlockStart)
 	if !ok {
-		// An undeclared rule may open on any byte. Skipping a line would drop it.
 		idx.anyByte = true
-		return
+		for i := range set {
+			set[i] = ^uint64(0)
+		}
+		return set
 	}
 	_, isATX := rule.(atxHeadingRule)
+	_, internal := rule.(blockParagraphInterruptor)
+	_, interrupts := rule.(ParagraphInterruptor)
+	rw, rewrites := rule.(ParagraphRewriter)
+	if rewrites {
+		idx.rewriters = append(idx.rewriters, rw)
+	}
 	for _, b := range starter.StartBytes() {
+		set[b/64] |= uint64(1) << (b % 64)
 		idx.structural[b] = true
+		// An extension may implement only Open. Its starter is a possible
+		// interruption even if it has no lazy-continuation predicate.
+		if !internal && !interrupts && !rewrites {
+			idx.opaque[b] = true
+		}
 		if b == '#' && !isATX {
 			idx.hashBlocked = true
 		}
-	}
-	if rw, ok := rule.(ParagraphRewriter); ok {
-		idx.rewriters = append(idx.rewriters, rw)
-		for _, b := range starter.StartBytes() {
+		if rewrites {
 			idx.rewrite[b] = true
 		}
 	}
+	return set
 }
 
 func (c *RuleSet) rebuildRegion() {
-	var idx regionIndex
+	idx := regionIndex{
+		containers: c.region.containers[:0],
+		leaves:     c.region.leaves[:0],
+		rewriters:  c.region.rewriters[:0],
+	}
 	for _, rule := range c.containerRules {
-		idx.add(rule)
+		idx.containers = append(idx.containers, idx.add(rule))
 	}
 	for _, rule := range c.leafRules {
-		idx.add(rule)
+		idx.leaves = append(idx.leaves, idx.add(rule))
 	}
 	c.region = idx
 }
@@ -87,37 +115,10 @@ func (c *RuleSet) PlainInline(src string) bool { return !c.inline.hasTrigger(src
 // CommonMark HTML escapes that are not themselves inline triggers. NUL and
 // ill-formed UTF-8 are not literal: the block normaliser rewrites them.
 func (c *RuleSet) PlainLiteral(src string) (needsEscape, ok bool) {
-	p := c.inline
-	for i := 0; i < len(src); i++ {
-		b := src[i]
-		if b == 0 || p.blocksFastPath[b] {
-			return false, false
-		}
-		if b >= 0x80 {
-			if !utf8.ValidString(src) {
-				return false, false
-			}
-			for j := i; j < len(src); j++ {
-				c := src[j]
-				if c == 0 || p.blocksFastPath[c] {
-					return false, false
-				}
-				if c == '>' || c == '"' {
-					needsEscape = true
-				}
-			}
-			break
-		}
-		if b == '>' || b == '"' {
-			needsEscape = true
-		}
+	if !directSourceLine(src) || c.inline.hasTrigger(src) {
+		return false, false
 	}
-	for _, rule := range p.bypass {
-		if rule.MightMatch(src) {
-			return false, false
-		}
-	}
-	return needsEscape, true
+	return strings.IndexByte(src, '>') >= 0 || strings.IndexByte(src, '"') >= 0, true
 }
 
 // PreservesSoftBreaks reports whether a newline inside a paragraph is always
@@ -140,7 +141,7 @@ func (c *RuleSet) ClassifyDocumentLine(line string, inParagraph bool) (kind Regi
 	indent, first := bl.lead()
 	// Indented code cannot interrupt a paragraph. At the start of a block,
 	// four columns of indentation are a code block.
-	if !inParagraph && indent >= 4 {
+	if first == 0 || (!inParagraph && indent >= 4) {
 		return RegionMachine, 0, ""
 	}
 	if c.region.anyByte {
@@ -152,11 +153,11 @@ func (c *RuleSet) ClassifyDocumentLine(line string, inParagraph bool) (kind Regi
 		}
 		return RegionPlain, 0, ""
 	}
-	if first != 0 && c.region.structural[first] {
+	if c.region.structural[first] {
 		// A marker byte is not always that block: "-not" continues a paragraph,
 		// while "- item" interrupts it. Rewriters (setext, tables) are not
 		// paragraph text either.
-		if inParagraph && !c.lineInterrupts(bl) && !c.mightRewrite(bl) {
+		if inParagraph && !c.region.opaque[first] && !c.lineInterrupts(bl) && !c.mightRewrite(bl) {
 			return RegionPlain, 0, ""
 		}
 		return RegionMachine, 0, ""
@@ -190,7 +191,7 @@ func (c *RuleSet) lineInterrupts(line blockLine) bool {
 
 func (c *RuleSet) mightRewrite(line blockLine) bool {
 	_, first := line.lead()
-	if first == 0 || !c.region.rewrite[first] {
+	if first != 0 && !c.region.rewrite[first] {
 		return false
 	}
 	pub := line.public()

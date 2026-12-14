@@ -60,6 +60,10 @@ The `bench` module is not published.
   `http`, `https`, `mailto`, `tel`, and relative references, after entity
   decoding. `WithURLPolicy` and `html.AllowImageHosts` vet destinations;
   a refused image is rendered as its alt text.
+- Optional `parser.BlockStart` and `parser.ParagraphRewriter` describe block
+  starts and paragraph rewrites. `RuleSet.ClassifyDocumentLine` and
+  `PlainLiteral` support direct HTML output for proven literal regions.
+  Undeclared extensions keep the ordinary block parser.
 - Reference-expansion and GFM table-padding budgets keep output linear in the
   input (cmark's `max(input, 100 KiB)` expansion floor, and cmark-gfm's limit
   of 512 Ki synthesised table cells).
