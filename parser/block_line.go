@@ -2,6 +2,7 @@ package parser
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -119,14 +120,20 @@ func (l blockLine) leadingIndent() int {
 	}
 }
 
-// blank reports whether the remainder is whitespace only. pad is ignored: it
-// only ever stands for the leftover columns of a split tab, which are blank.
-// lead returns the line's indentation in columns and its first non-blank
-// byte, or 0 when the line is blank.
+// lead reports CommonMark indentation and the byte used for rule dispatch.
+// Zero means no reliable marker. Some extensions trim more than spaces
+// and tabs, so they must still see a line beginning with other whitespace.
 func (l blockLine) lead() (indent int, first byte) {
 	indent = l.leadingIndent()
 	rest := l.consumeIndent(indent)
-	if c, ok := rest.peek(); ok && c != ' ' && c != '\t' {
+	if c, ok := rest.peek(); ok {
+		if c < utf8.RuneSelf {
+			if c == '\v' || c == '\f' {
+				return indent, 0
+			}
+		} else if r, _ := utf8.DecodeRuneInString(rest.Text()); unicode.IsSpace(r) {
+			return indent, 0
+		}
 		return indent, c
 	}
 	return indent, 0

@@ -96,6 +96,9 @@ func (p *Parser) renderToContext(ctx context.Context, w renderer.Writer, src str
 // renderDirectContext is [Parser.renderDirect] with a periodic cancellation
 // check on the line loop.
 func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src string) error {
+	if ok, err := p.renderRegions(ctx, w, src); ok {
+		return err
+	}
 	bp := p.borrow()
 	defer p.release(bp)
 	driver := newBatchDriver(bp, src)

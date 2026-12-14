@@ -179,6 +179,17 @@ func BenchmarkTextExtract(b *testing.B) {
 	})
 }
 
+func BenchmarkMixedRegions(b *testing.B) {
+	src := MixedRegionsDoc(80)
+	b.Run("mdflow", func(b *testing.B) {
+		b.SetBytes(int64(len(src)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sink(parser.HTML(src))
+		}
+	})
+}
+
 func BenchmarkProse(b *testing.B) {
 	src := ProseDoc(200)
 	b.Run("mdflow", func(b *testing.B) {

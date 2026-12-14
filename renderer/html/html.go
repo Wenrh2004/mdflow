@@ -188,6 +188,36 @@ var (
 	headingClose = [7]string{"", "</h1>\n", "</h2>\n", "</h3>\n", "</h4>\n", "</h5>\n", "</h6>\n"}
 )
 
+// AllowsDirectPlainBlocks reports whether every inline node written by
+// the direct paragraph and heading path still uses the built-in renderer.
+func (h *Renderer) AllowsDirectPlainBlocks() bool {
+	return h.overrides[token.Text] == nil && h.overrides[token.SoftBreak] == nil && h.overrides[token.HardBreak] == nil
+}
+
+// WriteEscaped writes s with CommonMark's HTML escapes and allocates nothing.
+func WriteEscaped(w renderer.Writer, s string) { writeEscaped(w, s) }
+
+// WritePlainParagraphOpen writes the opening tag of a loose paragraph.
+func WritePlainParagraphOpen(w renderer.Writer) { w.WriteString("<p>") }
+
+// WritePlainParagraphClose writes the closing tag of a loose paragraph.
+func WritePlainParagraphClose(w renderer.Writer) { w.WriteString("</p>\n") }
+
+// WritePlainHeading writes an ATX heading whose inline content is literal text.
+func (h *Renderer) WritePlainHeading(w renderer.Writer, level int, text string) {
+	level = min(max(level, 1), 6)
+	w.WriteString(headingOpen[level])
+	writeEscaped(w, text)
+	w.WriteString(headingClose[level])
+}
+
+// WriteHardBreak writes the configured hard-break spelling.
+func (h *Renderer) WriteHardBreak(w renderer.Writer) {
+	w.WriteString("<br")
+	h.CloseVoidElement(w)
+	w.WriteByte('\n')
+}
+
 // RenderContainer implements Renderer.
 func (h *Renderer) RenderContainer(w renderer.Writer, ev token.BlockEvent) {
 	open := ev.Type == token.OpenBlock
@@ -253,9 +283,7 @@ func (h *Renderer) RenderInlines(w renderer.Writer, toks []token.Inline) {
 		case token.SoftBreak:
 			w.WriteByte('\n')
 		case token.HardBreak:
-			w.WriteString("<br")
-			h.CloseVoidElement(w)
-			w.WriteByte('\n')
+			h.WriteHardBreak(w)
 		case token.Emph:
 			w.WriteString(pick(!t.Close, "<em>", "</em>"))
 		case token.Strong:
