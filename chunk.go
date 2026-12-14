@@ -64,8 +64,9 @@ func (b *segBuild) startHeading(level int, top bool) {
 	b.heading.Reset()
 }
 
-func (b *segBuild) finishHeading() {
+func (b *segBuild) finishHeading(p *Parser, ids *Slugger) {
 	h := Heading{Level: b.level, Text: b.heading.String()}
+	h.ID = p.headingID(ids, h.Text)
 	if b.topHead {
 		b.head = &h
 	} else {

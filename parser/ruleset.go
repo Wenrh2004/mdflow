@@ -65,6 +65,40 @@ type InlineRule interface {
 	Match(s *InlineState) bool
 }
 
+// FastPathBypass is an optional capability for an inline rule whose trigger
+// bytes occur throughout ordinary prose. Those bytes still stop the slow
+// scanner, but they do not by themselves disable the no-markup fast path.
+// A byte keeps disabling that path when any other rule triggers on it and
+// does not implement FastPathBypass.
+//
+// MightMatch reports whether src might contain a match. The parser calls it
+// only after the leaf has no ordinary trigger byte. It must not allocate, and
+// it must not return false when Match would succeed anywhere in src. A true
+// result only forces the slow scanner; false positives cost a scan, false
+// negatives drop a real match.
+type FastPathBypass interface {
+	MightMatch(src string) bool
+}
+
+// BlockStart is an optional capability for a block rule. StartBytes returns
+// the bytes that can begin the rule's opening line after at most three columns
+// of indentation. A rule that does not implement BlockStart may begin on any
+// byte, so a direct paragraph or heading region will not skip past it.
+//
+// An empty slice means the rule never begins on a content byte. Blank lines
+// and indented code are recognised from indentation, not from a marker byte.
+type BlockStart interface {
+	StartBytes() []byte
+}
+
+// ParagraphRewriter is an optional capability for a block rule whose opening
+// line can change the meaning of the preceding paragraph. Setext underlines
+// and table delimiter rows do. MightRewriteParagraph must be pure, and it must
+// not return false when the rule would consume that paragraph.
+type ParagraphRewriter interface {
+	MightRewriteParagraph(line Line) bool
+}
+
 // EmphasisFlanking decides whether a delimiter run can open or close emphasis.
 // The run occupies src[start:start+length] in bytes, and delimiter is '*' or '_'.
 // A nil hook uses the flanking rules for the selected emphasis policy.
@@ -115,6 +149,9 @@ type RuleSet struct {
 	patchKinds          map[token.Tag]string
 	documentClosers     []func(s *BlockState)
 	provisionalPrepares []func(s *BlockState)
+	// region is rebuilt on every block-rule registration. After the set is
+	// shared it is read-only.
+	region regionIndex
 }
 
 // Continuation claims the current line for an already-open multi-line leaf.
@@ -188,6 +225,8 @@ func (c *RuleSet) Clone() *RuleSet {
 		inline: &InlineRules{
 			post:             append([]inlinePost(nil), c.inline.post...),
 			triggers:         c.inline.triggers,
+			blocksFastPath:   c.inline.blocksFastPath,
+			bypass:           append([]FastPathBypass(nil), c.inline.bypass...),
 			emphasisFlanking: c.inline.emphasisFlanking,
 			emphasisPolicy:   c.inline.emphasisPolicy,
 			softBreakPolicy:  c.inline.softBreakPolicy,
@@ -207,42 +246,62 @@ func (c *RuleSet) Clone() *RuleSet {
 			out.inline.rules[k] = append([]InlineRule(nil), v...)
 		}
 	}
+	out.rebuildRegion()
 	return out
 }
 
 // AddContainerRule registers a container rule.
-func (c *RuleSet) AddContainerRule(r ContainerRule) { c.containerRules = append(c.containerRules, r) }
+func (c *RuleSet) AddContainerRule(r ContainerRule) {
+	c.containerRules = append(c.containerRules, r)
+	c.rebuildRegion()
+}
 
 // PrependContainerRule registers a container rule ahead of all existing ones.
 func (c *RuleSet) PrependContainerRule(r ContainerRule) {
 	c.containerRules = append([]ContainerRule{r}, c.containerRules...)
+	c.rebuildRegion()
 }
 
 // AddLeafRule registers a leaf rule ahead of the paragraph fallback.
-func (c *RuleSet) AddLeafRule(r LeafRule) { c.leafRules = append(c.leafRules, r) }
+func (c *RuleSet) AddLeafRule(r LeafRule) {
+	c.leafRules = append(c.leafRules, r)
+	c.rebuildRegion()
+}
 
 // PrependLeafRule registers a leaf rule ahead of all existing ones, for syntax
 // that must be considered before a more permissive rule swallows the line.
 func (c *RuleSet) PrependLeafRule(r LeafRule) {
 	c.leafRules = append([]LeafRule{r}, c.leafRules...)
+	c.rebuildRegion()
 }
 
 // AddInlineRule registers an inline rule under each of its trigger bytes.
 //
 // Order matters within a trigger: the first rule that matches wins, which is
 // how `~~strike~~` beats `~sub~` and `<url>` beats `<tag>`.
-func (c *RuleSet) AddInlineRule(r InlineRule) {
-	for _, t := range r.Triggers() {
-		c.inline.rules[t] = append(c.inline.rules[t], r)
-		c.inline.triggers[t] = true // feeds the no-markup fast path
-	}
-}
+func (c *RuleSet) AddInlineRule(r InlineRule) { c.registerInlineRule(r, false) }
 
 // PrependInlineRule registers an inline rule ahead of the rules already sharing
 // a trigger byte — `[[ref]]` has to be tried before `[text](url)`.
-func (c *RuleSet) PrependInlineRule(r InlineRule) {
+func (c *RuleSet) PrependInlineRule(r InlineRule) { c.registerInlineRule(r, true) }
+
+// registerInlineRule records r under each trigger byte. A FastPathBypass rule
+// does not disable the no-markup fast path; every other rule does, for its
+// own trigger bytes. A byte shared with a non-bypass rule still blocks it.
+func (c *RuleSet) registerInlineRule(r InlineRule, prepend bool) {
+	if probe, ok := r.(FastPathBypass); ok {
+		c.inline.bypass = append(c.inline.bypass, probe)
+	} else {
+		for _, t := range r.Triggers() {
+			c.inline.blocksFastPath[t] = true
+		}
+	}
 	for _, t := range r.Triggers() {
-		c.inline.rules[t] = append([]InlineRule{r}, c.inline.rules[t]...)
+		if prepend {
+			c.inline.rules[t] = append([]InlineRule{r}, c.inline.rules[t]...)
+		} else {
+			c.inline.rules[t] = append(c.inline.rules[t], r)
+		}
 		c.inline.triggers[t] = true
 	}
 }

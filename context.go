@@ -65,7 +65,7 @@ func (p *Parser) TextContext(ctx context.Context, src string) (string, error) {
 
 // HeadingsContext is [Parser.Headings] with cancellation.
 func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, error) {
-	out := collectHeadings(p.EventsContext(ctx, src))
+	out := p.collectHeadings(p.EventsContext(ctx, src))
 	return out, ctx.Err()
 }
 
@@ -114,6 +114,7 @@ func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, coun
 			return
 		}
 		pk := packer{src: src, budget: budget, counter: counter}
+		var ids Slugger
 		var b *segBuild
 		depth := 0
 		for e := range p.EventsWithPositionsContext(ctx, src) {
@@ -144,7 +145,7 @@ func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, coun
 					continue
 				}
 				if b != nil && b.inHeading && e.Node == token.Heading {
-					b.finishHeading()
+					b.finishHeading(p, &ids)
 				}
 				if !IsLeafNode(e.Node) && depth > 0 {
 					depth--
@@ -194,24 +195,28 @@ func (p *Parser) eventsContext(ctx context.Context, src string, defs map[int]dri
 // renderToContext is [Parser.renderTo] with cancellation, mirroring its two
 // paths so the context spelling makes the same fast/slow choices.
 func (p *Parser) renderToContext(ctx context.Context, w renderer.Writer, src string) error {
+	ids := p.documentSlugs()
 	switch {
 	case p.chain == nil:
-		return p.renderDirectContext(ctx, w, src)
+		return p.renderDirectContext(ctx, w, src, ids)
 	default:
-		p.renderEvents(w, p.EventsContext(ctx, src))
+		p.renderEvents(w, p.EventsContext(ctx, src), ids)
 		return ctx.Err()
 	}
 }
 
 // renderDirectContext is [Parser.renderDirect] with a periodic cancellation
 // check on the line loop.
-func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src string) error {
+func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src string, ids *Slugger) error {
+	if ok, err := p.renderRegions(ctx, w, src); ok {
+		return err
+	}
 	bp := p.borrow()
 	defer p.release(bp)
 	driver := newBatchDriver(bp, src)
 	defer driver.Release()
 	render := func(ev token.BlockEvent, inlines []token.Inline) bool {
-		p.writeDocumentEvent(w, ev, inlines)
+		p.writeBlock(w, ev, inlines, ids)
 		return true
 	}
 	var (

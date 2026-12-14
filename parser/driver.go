@@ -39,6 +39,7 @@ func (d *blockDriver) ReferenceFingerprint() uint64            { return d.state(
 func (d *blockDriver) Total() int                              { return d.state().total() }
 func (d *blockDriver) Clone() drive.Block                      { return (*blockDriver)(d.state().clone()) }
 func (d *blockDriver) Reset()                                  { d.state().reset(d.rules) }
+func (d *blockDriver) AtDocumentRest() bool                    { return d.state().atDocumentRest() }
 
 func (d *blockDriver) CaptureListDefinitions(defs map[int]drive.ListDefinition) {
 	d.listDefinitions = defs

@@ -7,4 +7,9 @@ package mdflow
 type Heading struct {
 	Level int
 	Text  string
+	// ID is the de-duplicated URL fragment for Text, from [Slugify]. Headings
+	// fills it. Two headings that slugify the same are intro, then intro-1,
+	// intro-2, and so on. A heading of only punctuation uses "section", because
+	// an empty fragment is not a valid HTML id.
+	ID string
 }

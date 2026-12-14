@@ -13,26 +13,19 @@ as a guaranteed patch of every earlier v0 tag.
 
 ## Reporting a vulnerability
 
-This repository has no private disclosure channel that accepts reports today.
+Report a suspected vulnerability through GitHub private vulnerability
+reporting. That channel is available for
+[Wenrh2004/mdflow](https://github.com/Wenrh2004/mdflow):
 
-GitHub private vulnerability reporting is disabled for
-[Wenrh2004/mdflow](https://github.com/Wenrh2004/mdflow). There are no published
-security advisories, and the maintainer has not published an email address or
-any other private contact. This file does not invent one.
+<https://github.com/Wenrh2004/mdflow/security/advisories/new>
+
+There are no published security advisories. The maintainer has not published
+an email address or any other private contact. This file does not invent one.
 
 Do not open a public GitHub issue, discussion, or pull request for a suspected
 vulnerability.
 
-The channel for this project is GitHub private vulnerability reporting:
-
-<https://github.com/Wenrh2004/mdflow/security/advisories/new>
-
-That page accepts a report only after a repository owner enables **Private
-vulnerability reporting** in the repository security settings. Enabling it is
-an owner action. This file cannot turn it on. Until then, the URL above is the
-named channel and it is not live.
-
-When the form is available, include:
+Include:
 
 - the module path (`github.com/Wenrh2004/mdflow`, `.../all`, or
   `.../extension/<name>`)
