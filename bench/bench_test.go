@@ -221,6 +221,41 @@ func BenchmarkParallel(b *testing.B) {
 	})
 }
 
+// TestProseFastPathAllocations guards the no-markup fast path. GFM autolink
+// literals once registered almost every letter as an inline trigger and
+// allocated an email-scan memo per leaf, which took BenchmarkProse from 3
+// allocs/op to about one allocation per paragraph. The count has to stay
+// flat as the document grows.
+func TestProseFastPathAllocations(t *testing.T) {
+	cases := []struct {
+		name string
+		html func(string) string
+	}{
+		{"all", parser.HTML},
+		{"gfm", mdflowGFM.HTML},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			small := proseHTMLAllocs(tc.html, 20)
+			large := proseHTMLAllocs(tc.html, 80)
+			t.Logf("prose HTML allocs/op: 20 sections=%.1f, 80 sections=%.1f", small, large)
+			if small > 12 || large > 12 {
+				t.Fatalf("plain prose allocated %.0f and %.0f times, want a handful (no-markup fast path)", small, large)
+			}
+			if large-small > 2 {
+				t.Fatalf("plain prose allocations grew from %.1f to %.1f; the fast path should stay flat as leaves are added", small, large)
+			}
+		})
+	}
+}
+
+func proseHTMLAllocs(html func(string) string, sections int) float64 {
+	src := ProseDoc(sections)
+	return testing.AllocsPerRun(30, func() {
+		sink(html(src))
+	})
+}
+
 // TestOutputsAreComparable guards the benchmark's honesty: if one library
 // silently dropped a construct it would look artificially fast. The two emit
 // different HTML conventions, so this asserts that the *content* survives both.
