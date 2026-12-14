@@ -72,19 +72,22 @@ func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, er
 // CodeBlocksContext is [Parser.CodeBlocks] with cancellation. Once ctx is
 // done the sequence stops yielding. Read ctx.Err after iteration for the reason.
 func (p *Parser) CodeBlocksContext(ctx context.Context, src string) iter.Seq[CodeBlock] {
-	return codeBlocks(p.EventsWithPositionsContext(ctx, src))
+	return codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))
 }
 
 // TablesContext is [Parser.Tables] with cancellation, on the same terms as
 // [Parser.CodeBlocksContext].
 func (p *Parser) TablesContext(ctx context.Context, src string) iter.Seq[Table] {
-	return tables(p.EventsWithPositionsContext(ctx, src))
+	return tables(ctx, p.EventsWithPositionsContext(ctx, src))
 }
 
 // MarkdownContext is [Parser.Markdown] with cancellation. On cancellation it
 // returns the Markdown serialised so far together with ctx.Err.
 func (p *Parser) MarkdownContext(ctx context.Context, src string) (string, error) {
-	return renderMarkdown(buildTree(p.EventsContext(ctx, src))), ctx.Err()
+	if strings.Contains(src, "]:") {
+		return p.markdownWithDefinitions(ctx, src), ctx.Err()
+	}
+	return renderMarkdown(buildTree(p.EventsContext(ctx, src)), nil), ctx.Err()
 }
 
 // MdastContext is [Parser.Mdast] with cancellation.
@@ -106,12 +109,6 @@ func (p *Parser) MdastContext(ctx context.Context, src string) ([]byte, error) {
 // ChunksContext is [Parser.Chunks] with cancellation, on the same terms as
 // [Parser.CodeBlocksContext].
 func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, counter TokenCounter) iter.Seq[Chunk] {
-	if counter == nil {
-		counter = RuneTokens
-	}
-	if budget < 0 {
-		budget = 0
-	}
 	return func(yield func(Chunk) bool) {
 		if ctx.Err() != nil {
 			return
@@ -153,7 +150,7 @@ func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, coun
 					depth--
 				}
 				if depth == 0 && b != nil {
-					if c, ok := pk.add(b.done()); ok && !yield(c) {
+					if c, ok := pk.add(b.done()); ok && (ctx.Err() != nil || !yield(c)) {
 						return
 					}
 					b = nil
@@ -168,12 +165,12 @@ func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, coun
 			return
 		}
 		if b != nil {
-			if c, ok := pk.add(b.done()); ok && !yield(c) {
+			if c, ok := pk.add(b.done()); ok && (ctx.Err() != nil || !yield(c)) {
 				return
 			}
 		}
-		if c, ok := pk.finish(); ok {
-			yield(c)
+		if pk.cur.End != 0 && ctx.Err() == nil {
+			yield(pk.chunk())
 		}
 	}
 }
@@ -183,7 +180,11 @@ func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, coun
 // error itself — a consumer that needs the reason reads ctx.Err() after the
 // range, the way TextContext and HeadingsContext do.
 func (p *Parser) EventsContext(ctx context.Context, src string) iter.Seq[Event] {
-	raw := p.rawEventsContext(ctx, src)
+	return p.eventsContext(ctx, src, nil)
+}
+
+func (p *Parser) eventsContext(ctx context.Context, src string, defs map[int]drive.ListDefinition) iter.Seq[Event] {
+	raw := p.rawEventsContext(ctx, src, defs)
 	if p.chain == nil {
 		return raw
 	}
@@ -236,13 +237,19 @@ func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src
 
 // rawEventsContext is [Parser.rawEvents] that stops feeding lines once ctx is
 // done, so the sequence it drives ends cooperatively.
-func (p *Parser) rawEventsContext(ctx context.Context, src string) iter.Seq[Event] {
+func (p *Parser) rawEventsContext(ctx context.Context, src string, defs map[int]drive.ListDefinition) iter.Seq[Event] {
 	return func(yield func(Event) bool) {
 		bp := p.borrow()
 		defer p.release(bp)
+		if defs != nil {
+			bp.CaptureListDefinitions(defs)
+		}
 		driver := newBatchDriver(bp, src)
 		defer driver.Release()
 		emit := func(ev token.BlockEvent, inlines []token.Inline) bool {
+			if len(defs) != 0 && ev.Leaf.Node == token.Paragraph {
+				bindListDefinition(defs, ev.Seq, inlines)
+			}
 			return p.emitDocumentEvent(ev, inlines, yield)
 		}
 		ok := true

@@ -2,12 +2,13 @@ package mdflow
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
-// Mdast serialises src as mdast-compatible JSON. See [Parser.Mdast].
 // Mdast serialises src as mdast-compatible JSON: the syntax tree remark and
 // the other unified front ends consume. Block and phrasing nodes carry a
 // unist position when the parser recorded a source range. Offsets and columns
@@ -22,26 +23,41 @@ func (p *Parser) Mdast(src string) ([]byte, error) {
 	return mdastJSON(src, buildTree(p.EventsWithPositions(src)))
 }
 
+// Position queries visit parents and children in different orders. Index the
+// start of each line once per export instead of rescanning the source for
+// every offset. EachSourceLine keeps CR, LF and CRLF in sync with LineCol.
+type mdastWriter struct {
+	size   int
+	starts []int
+}
+
 func mdastJSON(src string, root *mdNode) ([]byte, error) {
+	w := mdastWriter{size: len(src), starts: []int{0}}
+	drive.EachSourceLine(src, func(line string, start, end int) bool {
+		if end > start+len(line) {
+			w.starts = append(w.starts, end)
+		}
+		return true
+	})
 	node := map[string]any{
 		"type":     "root",
-		"children": mdastFlow(src, root.children),
+		"children": w.flow(root.children),
 	}
-	putPos(node, src, Range{Start: 0, End: len(src)})
+	w.putPos(node, Range{Start: 0, End: len(src)})
 	return json.Marshal(node)
 }
 
-func mdastFlow(src string, nodes []*mdNode) []any {
+func (w *mdastWriter) flow(nodes []*mdNode) []any {
 	out := make([]any, 0, len(nodes))
 	for _, n := range nodes {
-		if m := mdastBlock(src, n); m != nil {
+		if m := w.block(n); m != nil {
 			out = append(out, m)
 		}
 	}
 	return out
 }
 
-func mdastBlock(src string, n *mdNode) map[string]any {
+func (w *mdastWriter) block(n *mdNode) map[string]any {
 	switch n.ev.Node {
 	case token.Heading:
 		level := n.ev.Level
@@ -54,16 +70,16 @@ func mdastBlock(src string, n *mdNode) map[string]any {
 		m := map[string]any{
 			"type":     "heading",
 			"depth":    level,
-			"children": mdastPhrasing(src, n.children),
+			"children": w.phrasing(n.children),
 		}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.Paragraph:
 		m := map[string]any{
 			"type":     "paragraph",
-			"children": mdastPhrasing(src, n.children),
+			"children": w.phrasing(n.children),
 		}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.CodeBlock:
 		lang, meta := splitInfo(n.ev.Info)
@@ -79,18 +95,18 @@ func mdastBlock(src string, n *mdNode) map[string]any {
 		if meta != "" {
 			m["meta"] = meta
 		}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.ThematicBreak:
 		m := map[string]any{"type": "thematicBreak"}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.Blockquote:
 		m := map[string]any{
 			"type":     "blockquote",
-			"children": mdastFlow(src, n.children),
+			"children": w.flow(n.children),
 		}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.List:
 		var start any
@@ -102,33 +118,33 @@ func mdastBlock(src string, n *mdNode) map[string]any {
 			"ordered":  n.ev.Ordered,
 			"start":    start,
 			"spread":   !n.ev.Tight,
-			"children": mdastItems(src, n),
+			"children": w.items(n),
 		}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.CustomLeaf:
-		if n.ev.Literal {
+		if n.ev.Tag == rawBlockTag {
 			m := map[string]any{"type": "html", "value": literalBody(n)}
-			putPos(m, src, n.ev.Source)
+			w.putPos(m, n.ev.Source)
 			return m
 		}
 		m := map[string]any{
 			"type":     "paragraph",
-			"children": mdastPhrasing(src, n.children),
+			"children": w.phrasing(n.children),
 		}
-		putPos(m, src, n.ev.Source)
+		w.putPos(m, n.ev.Source)
 		return m
 	case token.CustomContainer:
 		if n.ev.Tag == extTableTag {
-			return mdastTable(src, n)
+			return w.table(n)
 		}
-		return mdastTransparent(src, n)
+		return w.transparent(n)
 	default:
 		return nil
 	}
 }
 
-func mdastItems(src string, list *mdNode) []any {
+func (w *mdastWriter) items(list *mdNode) []any {
 	out := make([]any, 0, len(list.children))
 	for _, item := range list.children {
 		if item.ev.Node != token.ListItem {
@@ -142,12 +158,12 @@ func mdastItems(src string, list *mdNode) []any {
 		m := map[string]any{
 			"type":     "listItem",
 			"spread":   !list.ev.Tight,
-			"children": mdastFlow(src, children),
+			"children": w.flow(children),
 		}
 		if isTask {
 			m["checked"] = checked
 		}
-		putPos(m, src, item.ev.Source)
+		w.putPos(m, item.ev.Source)
 		out = append(out, m)
 	}
 	return out
@@ -181,7 +197,7 @@ func skipTaskMarker(blocks []*mdNode) []*mdNode {
 	}
 	kids := para.children[1:]
 	if len(kids) > 0 && kids[0].ev.Type == TextEvent {
-		kids[0].text = strings.TrimPrefix(kids[0].text, " ")
+		kids[0].ev.Text = strings.TrimPrefix(kids[0].ev.Text, " ")
 	}
 	clone := *para
 	clone.children = kids
@@ -191,7 +207,7 @@ func skipTaskMarker(blocks []*mdNode) []*mdNode {
 	return out
 }
 
-func mdastTable(src string, n *mdNode) map[string]any {
+func (w *mdastWriter) table(n *mdNode) map[string]any {
 	rows := tableNodeRows(n)
 	align := make([]any, 0)
 	if len(rows) > 0 {
@@ -205,9 +221,9 @@ func mdastTable(src string, n *mdNode) map[string]any {
 		for _, cell := range row {
 			cm := map[string]any{
 				"type":     "tableCell",
-				"children": mdastPhrasing(src, cell.children),
+				"children": w.phrasing(cell.children),
 			}
-			putPos(cm, src, cell.ev.Source)
+			w.putPos(cm, cell.ev.Source)
 			cells = append(cells, cm)
 		}
 		rm := map[string]any{"type": "tableRow", "children": cells}
@@ -218,7 +234,7 @@ func mdastTable(src string, n *mdNode) map[string]any {
 		"align":    align,
 		"children": body,
 	}
-	putPos(m, src, n.ev.Source)
+	w.putPos(m, n.ev.Source)
 	return m
 }
 
@@ -235,104 +251,111 @@ func alignJSON(a token.Align) any {
 	}
 }
 
-func mdastTransparent(src string, n *mdNode) map[string]any {
+func (w *mdastWriter) transparent(n *mdNode) map[string]any {
 	// A container the exporter does not name still has to contribute its
 	// blocks. Returning the first block would drop the rest, so a synthetic
 	// blockquote keeps them in reading order without inventing a node type.
-	kids := mdastFlow(src, n.children)
+	kids := w.flow(n.children)
 	if len(kids) == 1 {
 		if m, ok := kids[0].(map[string]any); ok {
 			return m
 		}
 	}
 	if len(kids) == 0 && n.ev.Literal {
-		m := map[string]any{"type": "html", "value": literalBody(n)}
-		putPos(m, src, n.ev.Source)
+		m := map[string]any{"type": "paragraph", "children": w.phrasing(n.children)}
+		w.putPos(m, n.ev.Source)
 		return m
 	}
 	m := map[string]any{"type": "blockquote", "children": kids}
-	putPos(m, src, n.ev.Source)
+	w.putPos(m, n.ev.Source)
 	return m
 }
 
-func mdastPhrasing(src string, nodes []*mdNode) []any {
+func (w *mdastWriter) phrasing(nodes []*mdNode) []any {
 	out := make([]any, 0, len(nodes))
-	for _, n := range nodes {
-		out = appendPhrasing(out, src, n)
+	// Soft breaks and transparent extensions can split a single mdast text
+	// node across many events. Build it once and keep its whole source range.
+	var text strings.Builder
+	var span Range
+	flush := func() {
+		if text.Len() != 0 {
+			m := map[string]any{"type": "text", "value": text.String()}
+			w.putPos(m, span)
+			out = append(out, m)
+			text.Reset()
+		}
 	}
+	var emit func(*mdNode)
+	emit = func(n *mdNode) {
+		var value string
+		switch {
+		case n.ev.Type == TextEvent:
+			value = n.ev.Text
+		case n.ev.Node == token.SoftBreak:
+			value = "\n"
+		case n.ev.Node == token.Custom && n.ev.IsAtomic() && n.ev.Tag != rawInlineTag:
+			value = n.ev.Text
+		default:
+			if m := w.inline(n); m != nil {
+				flush()
+				w.putPos(m, n.ev.Source)
+				out = append(out, m)
+			} else {
+				for _, child := range n.children {
+					emit(child)
+				}
+			}
+			return
+		}
+		if value != "" {
+			if text.Len() == 0 {
+				span.Start = n.ev.Source.Start
+			}
+			span.End = n.ev.Source.End
+			text.WriteString(value)
+		}
+	}
+	for _, n := range nodes {
+		emit(n)
+	}
+	flush()
 	return out
 }
 
-func appendPhrasing(dst []any, src string, n *mdNode) []any {
-	switch n.ev.Type {
-	case TextEvent:
-		return appendText(dst, n.text, mdastPos(src, n.ev.Source))
-	case CodeEvent:
-		m := map[string]any{"type": "inlineCode", "value": n.text}
-		putPos(m, src, n.ev.Source)
-		return append(dst, m)
+func (w *mdastWriter) inline(n *mdNode) map[string]any {
+	if n.ev.Type == CodeEvent {
+		return map[string]any{"type": "inlineCode", "value": n.ev.Text}
 	}
 	switch n.ev.Node {
-	case token.SoftBreak:
-		return appendText(dst, "\n", nil)
 	case token.HardBreak:
-		m := map[string]any{"type": "break"}
-		putPos(m, src, n.ev.Source)
-		return append(dst, m)
+		return map[string]any{"type": "break"}
 	case token.Emph:
-		m := map[string]any{"type": "emphasis", "children": mdastPhrasing(src, n.children)}
-		putPos(m, src, n.ev.Source)
-		return append(dst, m)
+		return map[string]any{"type": "emphasis", "children": w.phrasing(n.children)}
 	case token.Strong:
-		m := map[string]any{"type": "strong", "children": mdastPhrasing(src, n.children)}
-		putPos(m, src, n.ev.Source)
-		return append(dst, m)
+		return map[string]any{"type": "strong", "children": w.phrasing(n.children)}
 	case token.Link:
-		m := map[string]any{
+		return map[string]any{
 			"type":     "link",
 			"url":      n.ev.Dest,
 			"title":    titleJSON(n.ev.Title),
-			"children": mdastPhrasing(src, n.children),
+			"children": w.phrasing(n.children),
 		}
-		putPos(m, src, n.ev.Source)
-		return append(dst, m)
 	case token.Image:
-		m := map[string]any{
+		return map[string]any{
 			"type":  "image",
 			"url":   n.ev.Dest,
 			"title": titleJSON(n.ev.Title),
 			"alt":   plainAlt(n.children),
 		}
-		putPos(m, src, n.ev.Source)
-		return append(dst, m)
 	case token.Custom:
-		if n.ev.Tag == extStrikeTag {
-			m := map[string]any{"type": "delete", "children": mdastPhrasing(src, n.children)}
-			putPos(m, src, n.ev.Source)
-			return append(dst, m)
+		switch n.ev.Tag {
+		case extStrikeTag:
+			return map[string]any{"type": "delete", "children": w.phrasing(n.children)}
+		case rawInlineTag:
+			return map[string]any{"type": "html", "value": n.ev.Text}
 		}
-		if n.ev.Tag == rawInlineTag || (n.ev.IsAtomic() && looksLikeHTML(n.ev.Text)) {
-			m := map[string]any{"type": "html", "value": n.ev.Text}
-			putPos(m, src, n.ev.Source)
-			return append(dst, m)
-		}
-		if n.ev.IsAtomic() {
-			return appendText(dst, n.ev.Text, mdastPos(src, n.ev.Source))
-		}
-		for _, c := range n.children {
-			dst = appendPhrasing(dst, src, c)
-		}
-		return dst
-	default:
-		for _, c := range n.children {
-			dst = appendPhrasing(dst, src, c)
-		}
-		return dst
 	}
-}
-
-func looksLikeHTML(s string) bool {
-	return strings.HasPrefix(s, "<") && strings.HasSuffix(s, ">")
+	return nil
 }
 
 func titleJSON(title string) any {
@@ -342,24 +365,6 @@ func titleJSON(title string) any {
 	return title
 }
 
-func appendText(dst []any, value string, pos map[string]any) []any {
-	if value == "" {
-		return dst
-	}
-	if len(dst) > 0 {
-		if m, ok := dst[len(dst)-1].(map[string]any); ok && m["type"] == "text" {
-			m["value"] = m["value"].(string) + value
-			delete(m, "position")
-			return dst
-		}
-	}
-	m := map[string]any{"type": "text", "value": value}
-	if pos != nil {
-		m["position"] = pos
-	}
-	return append(dst, m)
-}
-
 func plainAlt(nodes []*mdNode) string {
 	var b strings.Builder
 	var walk func([]*mdNode)
@@ -367,7 +372,7 @@ func plainAlt(nodes []*mdNode) string {
 		for _, n := range ns {
 			switch {
 			case n.ev.Type == TextEvent || n.ev.Type == CodeEvent:
-				b.WriteString(n.text)
+				b.WriteString(n.ev.Text)
 			case n.ev.Node == token.SoftBreak || n.ev.Node == token.HardBreak:
 				b.WriteByte('\n')
 			default:
@@ -382,23 +387,25 @@ func plainAlt(nodes []*mdNode) string {
 	return b.String()
 }
 
-func putPos(m map[string]any, src string, r Range) {
-	if p := mdastPos(src, r); p != nil {
-		m["position"] = p
-	}
+type mdastPoint struct {
+	Column int `json:"column"`
+	Line   int `json:"line"`
+	Offset int `json:"offset"`
 }
 
-func mdastPos(src string, r Range) map[string]any {
-	if r.Start < 0 || r.End < r.Start || r.End > len(src) {
-		return nil
+type mdastPosition struct {
+	End   mdastPoint `json:"end"`
+	Start mdastPoint `json:"start"`
+}
+
+func (w *mdastWriter) point(offset int) mdastPoint {
+	line := sort.Search(len(w.starts), func(i int) bool { return w.starts[i] > offset })
+	return mdastPoint{Line: line, Column: offset - w.starts[line-1] + 1, Offset: offset}
+}
+
+func (w *mdastWriter) putPos(m map[string]any, r Range) {
+	if r.Start < 0 || r.End < r.Start || r.End > w.size || r == (Range{}) {
+		return
 	}
-	if r.Start == 0 && r.End == 0 {
-		return nil
-	}
-	sl, sc := LineCol(src, r.Start)
-	el, ec := LineCol(src, r.End)
-	return map[string]any{
-		"start": map[string]any{"line": sl, "column": sc, "offset": r.Start},
-		"end":   map[string]any{"line": el, "column": ec, "offset": r.End},
-	}
+	m["position"] = mdastPosition{Start: w.point(r.Start), End: w.point(r.End)}
 }

@@ -1,6 +1,7 @@
 package mdflow
 
 import (
+	"context"
 	"iter"
 	"strings"
 
@@ -26,10 +27,10 @@ type Table struct {
 // Tables returns every GFM table in src. See [Table] for when a table is
 // recognised. Ranging over the sequence drives the parser.
 func (p *Parser) Tables(src string) iter.Seq[Table] {
-	return tables(p.EventsWithPositions(src))
+	return p.TablesContext(context.Background(), src)
 }
 
-func tables(seq iter.Seq[Event]) iter.Seq[Table] {
+func tables(ctx context.Context, seq iter.Seq[Event]) iter.Seq[Table] {
 	return func(yield func(Table) bool) {
 		var (
 			cur    *Table
@@ -62,7 +63,7 @@ func tables(seq iter.Seq[Event]) iter.Seq[Table] {
 			if e.Type == LeaveEvent && isTableNode(e) && depth == 0 {
 				flushRow()
 				padTable(cur)
-				if !yield(*cur) {
+				if ctx.Err() != nil || !yield(*cur) {
 					return
 				}
 				cur = nil

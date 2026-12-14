@@ -363,7 +363,8 @@ including an unclosed final fence, with its language, info string, meta and
 source range. `Tables` on a parser that has `table.Table` enabled yields each
 GFM table as rows of cell text plus column alignment. `Chunks(src, budget,
 counter)` splits along the heading hierarchy under a token budget; the counter
-is pluggable and a code block or table is never cut in half. Each chunk
+is pluggable. On overflow, a heading moves to the next chunk when the
+section so far fits there. A code block or table stays intact. Each chunk
 carries the heading breadcrumb in effect where it starts, and the byte range
 it was cut from.
 
@@ -833,9 +834,8 @@ are skipped, which is every module today.
 - **Performance numbers, allocation counts, and binary size.**
 - **Within-document parallelism.** No such API ships in v0.1.0. A `Parser` is
   immutable and safe to share, and a server runs one document per goroutine.
-- **Open issues as if they were features.** The LLM profile (#9), structured
-  extraction (#10), and leaf-level renderer overrides (#11) are not in
-  v0.1.0.
+- **Open issues as a release plan.** Check the [changelog](CHANGELOG.md)
+  for the features included in a particular release.
 
 Importing `@v0.1.0` works after the tags are pushed. Until then the version
 does not exist on the module proxy.

@@ -1,7 +1,9 @@
 package mdflow_test
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -250,5 +252,76 @@ func TestMdastListAndBreak(t *testing.T) {
 	kids := root["children"].([]any)[0].(map[string]any)["children"].([]any)
 	if kids[1].(map[string]any)["type"] != "break" {
 		t.Fatalf("hard break children = %v", kids)
+	}
+}
+
+func TestCodeBlocksContextDropsCancelledBlock(t *testing.T) {
+	// Leave is also a cancellation point: a middleware can cancel while
+	// forwarding that event, after the parser last checked the context.
+	for _, stop := range []mdflow.EventType{mdflow.EnterEvent, mdflow.TextEvent, mdflow.LeaveEvent} {
+		t.Run(stop.String(), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			p := mdflow.New().Map(func(e mdflow.Event) mdflow.Event {
+				if e.Type == stop {
+					cancel()
+				}
+				return e
+			})
+			for block := range p.CodeBlocksContext(ctx, "~~~go\nbody\n~~~\n") {
+				t.Fatalf("yielded after cancellation: %+v", block)
+			}
+			if ctx.Err() == nil {
+				t.Fatal("did not reach cancellation point")
+			}
+		})
+	}
+}
+
+func TestChunksPreferHeadingBoundaryWithinBudget(t *testing.T) {
+	const src = "# A\n\nabc\n\n## B\n\ndef\n\nghi"
+	p := mdflow.New()
+	for _, tc := range []struct {
+		budget int
+		want   []string
+	}{
+		{24, []string{src}},
+		{19, []string{"# A\n\nabc", "## B\n\ndef\n\nghi"}},
+		{14, []string{"# A\n\nabc", "## B\n\ndef\n\nghi"}},
+		{8, []string{"# A\n\nabc", "## B", "def\n\nghi"}},
+	} {
+		got := slices.Collect(p.Chunks(src, tc.budget, nil))
+		withCtx := slices.Collect(p.ChunksContext(t.Context(), src, tc.budget, mdflow.RuneTokens))
+		for _, chunks := range [][]mdflow.Chunk{got, withCtx} {
+			if len(chunks) != len(tc.want) {
+				t.Errorf("budget %d: got %+v, want %q", tc.budget, chunks, tc.want)
+				continue
+			}
+			for i, c := range chunks {
+				if c.Text != tc.want[i] || src[c.Source.Start:c.Source.End] != c.Text {
+					t.Errorf("budget %d chunk %d = %+v, want %q", tc.budget, i, c, tc.want[i])
+				}
+				if i > 0 && (len(c.Breadcrumb) != 2 || c.Breadcrumb[0].Text != "A" || c.Breadcrumb[1].Text != "B") {
+					t.Errorf("budget %d breadcrumb = %+v", tc.budget, c.Breadcrumb)
+				}
+			}
+		}
+	}
+}
+
+func TestChunksNonPositiveBudgetOverridesFreeCounter(t *testing.T) {
+	for _, budget := range []int{0, -1} {
+		cs := slices.Collect(mdflow.Chunks("a\n\nb", budget, func(string) int { return 0 }))
+		if len(cs) != 2 || cs[0].Text != "a" || cs[1].Text != "b" {
+			t.Errorf("budget %d = %+v", budget, cs)
+		}
+	}
+}
+
+func TestChunksCheckCancellationAfterCounter(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for c := range mdflow.New().ChunksContext(ctx, "one\n\ntwo", 1, func(string) int { cancel(); return 10 }) {
+		t.Errorf("yielded after cancellation: %+v", c)
 	}
 }

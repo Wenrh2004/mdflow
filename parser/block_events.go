@@ -3,6 +3,7 @@ package parser
 import (
 	"strings"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -47,6 +48,7 @@ func (s *BlockState) pushContainer(c container) {
 		s.listDepth++
 	}
 	if c.node == token.ListItem {
+		c.openEvent = len(s.held)
 		c.parentList = len(s.stack) - 1
 		if c.parentList >= 0 {
 			parent := &s.stack[c.parentList]
@@ -251,7 +253,20 @@ func (s *BlockState) releaseLeafSlot(lines []string) {
 // a paragraph while registering each definition in document scope. It never
 // examines non-paragraph leaves, so code and raw HTML remain literal.
 func (s *BlockState) stripReferenceDefinitions(content string) string {
-	consumed := scanReferenceDefinitionPrefix(content, &s.references)
+	if s.listDefinitions == nil || !s.InListItem() || !mayStartReferenceDefinition(content) {
+		return content[scanReferenceDefinitionPrefix(content, &s.references):]
+	}
+	// Definitions can make a list loose even though a definition-only
+	// paragraph does not produce an event. Capture one actual definition
+	// before container prefixes and item ownership are lost.
+	var first drive.ListDefinition
+	consumed := readReferenceDefinitions(content, &s.references, &first)
+	if consumed == len(content) && first.Source != "" {
+		seq := s.seq + s.top().openEvent
+		if _, exists := s.listDefinitions[seq]; !exists {
+			s.listDefinitions[seq] = first
+		}
+	}
 	return content[consumed:]
 }
 

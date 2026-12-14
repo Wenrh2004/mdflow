@@ -1,10 +1,13 @@
 package mdflow
 
 import (
+	"bytes"
+	"context"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -16,7 +19,47 @@ import (
 // on CommonMark input. HTML on that same parser parses the result and runs
 // the middleware again; compare against a parser that does not repeat the chain.
 func (p *Parser) Markdown(src string) string {
-	return renderMarkdown(buildTree(p.Events(src)))
+	if strings.Contains(src, "]:") {
+		return p.markdownWithDefinitions(context.Background(), src)
+	}
+	return renderMarkdown(buildTree(p.Events(src)), nil)
+}
+
+func (p *Parser) markdownWithDefinitions(ctx context.Context, src string) string {
+	defs := make(map[int]drive.ListDefinition)
+	return renderMarkdown(buildTree(p.eventsContext(ctx, src, defs)), defs)
+}
+
+// A sole paragraph immediately follows its item's opening event. Remember
+// one matching link before middleware can rewrite the target. The rendered
+// link always supplies the final destination and title.
+func bindListDefinition(defs map[int]drive.ListDefinition, seq int, inlines []token.Inline) {
+	d, ok := defs[seq-1]
+	if !ok || d.Label == "" {
+		return
+	}
+	// Dropping an image must not shift the link counter, or vice versa.
+	var counts [token.Image + 1]int
+	for _, t := range inlines {
+		if t.Close || (t.Node != token.Link && t.Node != token.Image) {
+			continue
+		}
+		counts[t.Node]++
+		if t.Dest == d.Dest && t.Title == d.Title {
+			d.Kind, d.Ordinal = t.Node, counts[t.Node]
+			defs[seq-1] = d
+			return
+		}
+	}
+}
+
+func renderMarkdown(root *mdNode, defs map[int]drive.ListDefinition) string {
+	w := &cmWriter{beginLine: true, beginContent: true, definitions: defs}
+	for _, c := range root.children {
+		w.render(c)
+	}
+	w.finish()
+	return string(w.buf)
 }
 
 type escapeMode uint8
@@ -29,45 +72,27 @@ const (
 )
 
 // cmWriter is a direct port of cmark's commonmark renderer (width 0): pending
-// breaks, block prefixes, and the begin-of-line escape rules. Thematic breaks
-// use "***" rather than a run of hyphens so a tight list does not turn the
-// break into a setext heading.
+// breaks, block prefixes, and the begin-of-line escape rules.
 type cmWriter struct {
-	buf          []byte
-	prefix       []byte
-	widths       []int
-	needCR       int
-	beginLine    bool
-	beginContent bool
-	inTight      bool
-	noBreaks     bool
-	setext       int
-}
-
-func renderMarkdown(root *mdNode) string {
-	w := &cmWriter{beginLine: true, beginContent: true}
-	for _, c := range root.children {
-		w.render(c)
-	}
-	w.finish()
-	return string(w.buf)
+	buf              []byte
+	prefix           []byte
+	widths           []int
+	needCR           int
+	beginLine        bool
+	beginContent     bool
+	inTight          bool
+	noBreaks         bool
+	setext           int
+	definitions      map[int]drive.ListDefinition
+	activeDefinition drive.ListDefinition
+	definitionLink   *mdNode
 }
 
 func (w *cmWriter) render(n *mdNode) {
-	// inTight follows cmark: it is set when entering a child of a list item,
-	// and restored when leaving a nested list. Item markers themselves must
-	// not clear it, or the break pending from the previous item is flushed
-	// as a blank line and a tight list becomes loose.
-	if n.parent != nil && n.parent.ev.Node == token.ListItem {
-		w.inTight = n.tightContext()
-	}
 	if w.enter(n) {
 		for _, c := range n.children {
 			w.render(c)
 		}
-	}
-	if n.parent != nil && n.parent.ev.Node == token.ListItem {
-		w.inTight = n.tightContext()
 	}
 	w.leave(n)
 }
@@ -81,8 +106,8 @@ func (n *mdNode) tightContext() bool {
 	return list != nil && list.ev.Node == token.List && list.ev.Tight
 }
 
-func (n *mdNode) firstInItem() bool {
-	return n.firstChild() && n.parent != nil && n.parent.ev.Node == token.ListItem
+func (n *mdNode) followedBy(kind token.Node) bool {
+	return n.parent != nil && n.index+1 < len(n.parent.children) && n.parent.children[n.index+1].ev.Node == kind
 }
 
 func (w *cmWriter) enter(n *mdNode) bool {
@@ -92,13 +117,13 @@ func (w *cmWriter) enter(n *mdNode) bool {
 		// emphasis marker has to join that marker. Escaping it would split
 		// the delimiter run and parse as different emphasis.
 		if n.rawDelimiterRun() {
-			w.lit(n.text)
+			w.lit(n.ev.Text)
 		} else {
-			w.out(n.text, escapeNormal)
+			w.out(n.ev.Text, escapeNormal)
 		}
 		return false
 	case CodeEvent:
-		w.writeCodeSpan(n.text)
+		w.writeCodeSpan(n.ev.Text)
 		return false
 	}
 	switch n.ev.Node {
@@ -108,13 +133,20 @@ func (w *cmWriter) enter(n *mdNode) bool {
 		w.writeCode(n)
 		return false
 	case token.ThematicBreak:
-		w.blankline()
-		w.lit("***")
+		if !n.firstChild() {
+			w.blankline()
+		}
+		// Underscores cannot merge with a list marker or form a setext heading.
+		w.lit("___")
 		w.blankline()
 		return false
 	case token.Blockquote:
 		w.lit("> ")
 		w.pushPrefix("> ")
+		w.beginContent = true
+		// A tight list suppresses blanks between its own children only.
+		// Paragraphs inside a quoted child still need their separator.
+		w.inTight = false
 		return true
 	case token.List:
 		return true
@@ -144,15 +176,18 @@ func (w *cmWriter) enter(n *mdNode) bool {
 	case token.Strong:
 		w.lit("**")
 		return true
-	case token.Link:
-		if isAutolink(n) {
-			w.writeAutolink(n)
-			return false
+	case token.Link, token.Image:
+		if d := &w.activeDefinition; d.Kind == n.ev.Node && d.Ordinal > 0 {
+			d.Ordinal--
+			if d.Ordinal == 0 {
+				w.definitionLink = n
+			}
+		}
+		// A matching label alone cannot guarantee valid autolink syntax.
+		if n.ev.Node == token.Image {
+			w.lit("!")
 		}
 		w.lit("[")
-		return true
-	case token.Image:
-		w.lit("![")
 		return true
 	case token.Custom:
 		if n.ev.Tag == extStrikeTag {
@@ -166,8 +201,10 @@ func (w *cmWriter) enter(n *mdNode) bool {
 		return true
 	case token.CustomLeaf:
 		if n.ev.Tag == rawBlockTag || n.ev.Literal {
-			w.blankline()
-			w.lit(literalBody(n))
+			if !n.firstChild() {
+				w.blankline()
+			}
+			w.writeLiteralBody(literalBody(n))
 			w.blankline()
 			return false
 		}
@@ -194,21 +231,32 @@ func (w *cmWriter) leave(n *mdNode) {
 	case token.Paragraph:
 		w.blankline()
 	case token.Blockquote:
+		tight := n.tightContext()
+		// A following paragraph could lazily continue the quoted one.
+		// Keep the blank inside the quote to preserve list tightness.
+		if tight && n.followedBy(token.Paragraph) {
+			w.blankline()
+			w.flushBreaks()
+		}
 		w.popPrefix(2)
 		w.blankline()
+		// Adjacent quotes need their separator outside the first quote.
+		if tight && n.followedBy(token.Blockquote) {
+			w.flushBreaks()
+		}
+		w.inTight = tight
 	case token.List:
 		w.inTight = n.tightContext()
+		if !w.inTight {
+			w.blankline()
+		}
 	case token.ListItem:
 		w.leaveItem(n)
 	case token.Emph:
 		w.lit(emphMarker(n))
 	case token.Strong:
 		w.lit("**")
-	case token.Link:
-		if !isAutolink(n) {
-			w.finishLink(n)
-		}
-	case token.Image:
+	case token.Link, token.Image:
 		w.finishLink(n)
 	case token.Custom:
 		if n.ev.Tag == extStrikeTag {
@@ -234,6 +282,7 @@ func (w *cmWriter) enterHeading(n *mdNode) bool {
 	}
 	w.lit(strings.Repeat("#", level))
 	w.lit(" ")
+	w.beginContent = true
 	w.noBreaks = true
 	return true
 }
@@ -267,11 +316,15 @@ func nodeHasBreak(n *mdNode) bool {
 func (w *cmWriter) enterItem(n *mdNode) {
 	marker, width := "- ", 2
 	if n.parent != nil && n.parent.ev.Ordered {
-		marker, width = orderedMarker(itemNumber(n), orderedDelim(n.parent))
+		marker, width = orderedMarker(n.parent.ev.Start+n.index, orderedDelim(n.parent))
 	} else if n.parent != nil {
 		marker, width = bulletMarker(n.parent), 2
 	}
+	// Flush the previous boundary in its own context, then let this
+	// item's list govern its children and separator, even for empty items.
 	w.lit(marker)
+	w.inTight = n.parent != nil && n.parent.ev.Tight
+	w.beginContent = true
 	if len(n.children) == 0 {
 		// The marker alone is an empty item. A blank line after it would
 		// separate the surrounding items and turn a tight list loose.
@@ -279,9 +332,42 @@ func (w *cmWriter) enterItem(n *mdNode) {
 	}
 	w.pushPrefix(strings.Repeat(" ", width))
 	w.widths = append(w.widths, width)
+	// A single loose item with just one visible paragraph needs a second
+	// block to keep its paragraph wrappers. Only restore a definition that
+	// belonged to this item, and only if the layout still needs it.
+	if n.soleChild() && !n.parent.ev.Tight && len(n.children) == 1 && n.children[0].ev.Node == token.Paragraph {
+		if def, ok := w.definitions[n.ev.Seq]; ok {
+			delete(w.definitions, n.ev.Seq)
+			w.activeDefinition = def
+		}
+	}
+}
+
+// A removed reference may not bring its destination back into the output.
+// A definition originally unreferenced can itself be the layout boundary.
+func (w *cmWriter) writeListDefinition(d drive.ListDefinition, link *mdNode) {
+	if d.Ordinal != 0 {
+		return
+	}
+	w.blankline()
+	if link == nil || (link.ev.Dest == d.Dest && link.ev.Title == d.Title) {
+		w.lit(d.Source)
+		return
+	}
+	w.lit("[")
+	w.lit(d.Label)
+	w.lit("]: <")
+	w.out(link.ev.Dest, escapeURL)
+	w.lit(">")
+	w.writeLinkTitle(link.ev.Title)
 }
 
 func (w *cmWriter) leaveItem(n *mdNode) {
+	if w.activeDefinition.Source != "" {
+		w.writeListDefinition(w.activeDefinition, w.definitionLink)
+		w.activeDefinition = drive.ListDefinition{}
+		w.definitionLink = nil
+	}
 	if len(n.children) > 0 && len(w.widths) > 0 {
 		w.popPrefix(w.widths[len(w.widths)-1])
 		w.widths = w.widths[:len(w.widths)-1]
@@ -296,24 +382,12 @@ func (w *cmWriter) leaveItem(n *mdNode) {
 	w.cr()
 }
 
-func itemNumber(n *mdNode) int {
-	list := n.parent
-	if list == nil {
-		return 1
-	}
-	num := list.ev.Start
-	for _, c := range list.children {
-		if c == n {
-			return num
-		}
-		if c.ev.Node == token.ListItem {
-			num++
-		}
-	}
-	return num
-}
-
 func orderedMarker(n int, delim string) (string, int) {
+	// CommonMark allows at most nine digits. Only the first marker
+	// determines the start number of a list.
+	if n > 999999999 {
+		n = 1
+	}
 	s := strconv.Itoa(n) + delim
 	if n < 10 {
 		s += "  "
@@ -328,40 +402,18 @@ func orderedMarker(n int, delim string) (string, int) {
 // joins them when a blank line is the only thing between matching markers.
 func bulletMarker(list *mdNode) string {
 	markers := []string{"- ", "+ ", "* "}
-	return markers[sameKindRun(list)%len(markers)]
+	return markers[list.listRun%len(markers)]
 }
 
 func orderedDelim(list *mdNode) string {
-	if sameKindRun(list)%2 == 1 {
+	if list.listRun%2 == 1 {
 		return ")"
 	}
 	return "."
 }
 
-func sameKindRun(list *mdNode) int {
-	if list == nil || list.parent == nil {
-		return 0
-	}
-	idx := -1
-	for i, c := range list.parent.children {
-		if c == list {
-			idx = i
-			break
-		}
-	}
-	n := 0
-	for i := idx - 1; i >= 0; i-- {
-		c := list.parent.children[i]
-		if c.ev.Node != token.List || c.ev.Ordered != list.ev.Ordered {
-			break
-		}
-		n++
-	}
-	return n
-}
-
 func (w *cmWriter) writeCode(n *mdNode) {
-	if !n.firstInItem() {
+	if !n.firstChild() {
 		w.blankline()
 	}
 	info := n.ev.Info
@@ -377,12 +429,43 @@ func (w *cmWriter) writeCode(n *mdNode) {
 	bar := strings.Repeat(string(fence), ntick)
 	w.lit(bar)
 	w.lit(" ")
-	w.lit(info)
+	// The parser has already decoded escapes and entities. Protect
+	// them (and encoded line endings) from a second round of decoding.
+	w.out(info, escapeTitle)
 	w.cr()
-	w.lit(body)
+	w.writeLiteralBody(body)
+	// The end of a blockquote can close a fence implicitly. Between two
+	// quotes in a tight item the blank must close both at once, otherwise
+	// the parser counts it as a blank between list blocks.
+	if q := n.parent; q.ev.Node == token.Blockquote && n.index+1 == len(q.children) &&
+		q.tightContext() && q.followedBy(token.Blockquote) {
+		return
+	}
 	w.cr()
 	w.lit(bar)
 	w.blankline()
+}
+
+// Blank lines continue a list without consuming its indentation. In
+// literal content the spaces on such a line belong to the body itself.
+func (w *cmWriter) writeLiteralBody(s string) {
+	w.flushBreaks()
+	for line := range strings.Lines(s) {
+		if w.beginLine {
+			prefix := w.prefix
+			if len(prefix) != 0 && strings.Trim(line, " \t\n") == "" {
+				prefix = bytes.TrimRight(prefix, " ")
+				if len(prefix) != 0 && line != "\n" {
+					// The final quote marker consumes one space before the body.
+					prefix = w.prefix[:len(prefix)+1]
+				}
+			}
+			w.buf = append(w.buf, prefix...)
+		}
+		w.buf = append(w.buf, line...)
+		w.beginLine = strings.HasSuffix(line, "\n")
+		w.beginContent = w.beginLine
+	}
 }
 
 func (w *cmWriter) writeCodeSpan(text string) {
@@ -443,28 +526,22 @@ func longestRun(s string, c byte) int {
 }
 
 func (n *mdNode) rawDelimiterRun() bool {
-	if n.text == "" {
+	if n.ev.Text == "" {
 		return false
 	}
-	c := n.text[0]
+	c := n.ev.Text[0]
 	if c != '*' && c != '_' {
 		return false
 	}
-	for i := 1; i < len(n.text); i++ {
-		if n.text[i] != c {
+	for i := 1; i < len(n.ev.Text); i++ {
+		if n.ev.Text[i] != c {
 			return false
 		}
 	}
 	if n.parent == nil {
 		return false
 	}
-	idx := -1
-	for i, s := range n.parent.children {
-		if s == n {
-			idx = i
-			break
-		}
-	}
+	idx := n.index
 	if idx > 0 && usesDelim(n.parent.children[idx-1], c) {
 		return true
 	}
@@ -499,58 +576,27 @@ func emphMarker(n *mdNode) string {
 	}
 }
 
-func isAutolink(n *mdNode) bool {
-	if n.ev.Node != token.Link || n.ev.Title != "" || len(n.children) != 1 {
-		return false
-	}
-	child := n.children[0]
-	if child.ev.Type != TextEvent {
-		return false
-	}
-	url, text := n.ev.Dest, child.text
-	if strings.ContainsAny(text, "<>\n\r") {
-		return false
-	}
-	if strings.HasPrefix(url, "mailto:") {
-		return url[len("mailto:"):] == text
-	}
-	return url == text && hasScheme(url)
-}
-
-func hasScheme(s string) bool {
-	colon := strings.IndexByte(s, ':')
-	if colon < 2 || colon > 32 || !isAlpha(s[0]) {
-		return false
-	}
-	for i := 1; i < colon; i++ {
-		c := s[i]
-		if !isAlnum(c) && c != '+' && c != '.' && c != '-' {
-			return false
-		}
-	}
-	return true
-}
-
-func isAlpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
-func isAlnum(c byte) bool { return isAlpha(c) || isDigit(c) }
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-func (w *cmWriter) writeAutolink(n *mdNode) {
-	url := strings.TrimPrefix(n.ev.Dest, "mailto:")
-	w.lit("<")
-	w.lit(url)
-	w.lit(">")
-}
-
 func (w *cmWriter) finishLink(n *mdNode) {
+	if w.definitionLink == n {
+		w.lit("][")
+		w.lit(w.activeDefinition.Label)
+		w.lit("]")
+		return
+	}
 	w.lit("](")
 	w.out(n.ev.Dest, escapeURL)
-	if n.ev.Title != "" {
+	w.writeLinkTitle(n.ev.Title)
+	w.lit(")")
+}
+
+func (w *cmWriter) writeLinkTitle(title string) {
+	if title != "" {
 		w.lit(" \"")
-		w.out(n.ev.Title, escapeTitle)
+		w.out(title, escapeTitle)
 		w.lit("\"")
 	}
-	w.lit(")")
 }
 
 func (w *cmWriter) writeTable(n *mdNode) {
@@ -706,23 +752,19 @@ func (w *cmWriter) flushBreaks() {
 		if k < 0 || w.buf[k] == '\n' {
 			k--
 		} else {
-			w.buf = append(w.buf, '\n')
-			if w.needCR > 1 {
-				w.buf = append(w.buf, w.prefix...)
-			}
+			w.writeLitByte('\n')
 		}
-		w.beginLine = true
-		w.beginContent = true
 		w.needCR--
 	}
 }
 
 func (w *cmWriter) writeLitByte(c byte) {
-	// A newline that is already at the start of a line is an empty line in
-	// literal content (a blank line inside a code or HTML block). Writing the
-	// list prefix there would become part of the literal, because a fence
-	// does not strip that indent the way a paragraph does.
 	if c == '\n' {
+		// Empty lines must carry every enclosing quote marker, even
+		// inside a fence. Trailing list indentation would become code.
+		if w.beginLine {
+			w.buf = append(w.buf, bytes.TrimRight(w.prefix, " ")...)
+		}
 		w.buf = append(w.buf, '\n')
 		w.beginLine = true
 		w.beginContent = true
@@ -758,7 +800,7 @@ func (w *cmWriter) escapeByte(c, next byte) {
 		w.buf = append(w.buf, c)
 		return
 	}
-	if c < 0x20 || c == 0x7f {
+	if c <= 0x20 || c == 0x7f {
 		w.buf = appendEntity(w.buf, rune(c))
 		return
 	}
@@ -767,7 +809,7 @@ func (w *cmWriter) escapeByte(c, next byte) {
 
 func (w *cmWriter) needsEscape(c, next byte) bool {
 	switch c {
-	case '*', '_', '[', ']', '#', '<', '>', '\\', '`', '&':
+	case '*', '_', '~', '[', ']', '#', '<', '>', '\\', '`', '&':
 		return true
 	case '!':
 		return next == 0 || next == '['
@@ -781,7 +823,7 @@ func (w *cmWriter) needsEscape(c, next byte) bool {
 		return false
 	}
 	follows := len(w.buf) > 0 && isDigit(w.buf[len(w.buf)-1])
-	if (c == '-' || c == '+' || c == '=') && !follows {
+	if (c == '-' || c == '+' || c == '=' || c == ' ') && !follows {
 		return true
 	}
 	if (c == '.' || c == ')') && follows && (next == 0 || next == ' ' || next == '\t' || next == '\n') {

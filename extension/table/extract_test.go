@@ -1,6 +1,7 @@
 package table_test
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -109,5 +110,26 @@ func TestMdastTable(t *testing.T) {
 	cell := rows[0].(map[string]any)["children"].([]any)[0].(map[string]any)
 	if cell["type"] != "tableCell" {
 		t.Fatalf("cell = %v", cell["type"])
+	}
+}
+
+func TestTablesContextChecksCancellationAfterMiddleware(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var outer token.Tag
+	p := parserWithTables().Map(func(e mdflow.Event) mdflow.Event {
+		if outer == token.NoTag && table.IsTable(e) {
+			outer = e.Tag
+		}
+		if e.Type == mdflow.LeaveEvent && e.Tag == outer {
+			cancel()
+		}
+		return e
+	})
+	for tbl := range p.TablesContext(ctx, "| a | b |\n| --- | --- |\n") {
+		t.Errorf("yielded after cancellation: %+v", tbl)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("did not reach table close")
 	}
 }

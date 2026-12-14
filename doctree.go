@@ -1,15 +1,20 @@
 package mdflow
 
-import "iter"
+import (
+	"iter"
+
+	"github.com/Wenrh2004/mdflow/token"
+)
 
 // mdNode is the temporary tree Markdown and mdast build from the flat event
 // stream. The parser still does not allocate one; this exists only for the
 // exporters, which need parent and sibling relationships the stream does not
-// carry (emphasis markers, list tightness, autolinks).
+// carry (emphasis markers, list tightness, item numbering).
 type mdNode struct {
 	ev       Event
-	text     string
 	parent   *mdNode
+	index    int // index in parent.children
+	listRun  int // immediately preceding sibling lists of the same kind
 	children []*mdNode
 }
 
@@ -18,19 +23,25 @@ func buildTree(seq iter.Seq[Event]) *mdNode {
 	stack := []*mdNode{root}
 	for e := range seq {
 		parent := stack[len(stack)-1]
-		switch e.Type {
-		case EnterEvent:
-			n := &mdNode{ev: e, parent: parent}
-			parent.children = append(parent.children, n)
-			if !e.IsAtomic() {
-				stack = append(stack, n)
-			}
-		case LeaveEvent:
+		if e.Type == LeaveEvent {
 			if len(stack) > 1 {
+				// Paired inlines carry separate opening and closing ranges.
+				// An exported node spans both, including the destination of a link.
+				parent.ev.Source.End = max(parent.ev.Source.End, e.Source.End)
 				stack = stack[:len(stack)-1]
 			}
-		default:
-			parent.children = append(parent.children, &mdNode{ev: e, text: e.Text, parent: parent})
+			continue
+		}
+		n := &mdNode{ev: e, parent: parent, index: len(parent.children)}
+		if e.Node == token.List && n.index > 0 {
+			prev := parent.children[n.index-1]
+			if prev.ev.Node == token.List && prev.ev.Ordered == e.Ordered {
+				n.listRun = prev.listRun + 1
+			}
+		}
+		parent.children = append(parent.children, n)
+		if e.Type == EnterEvent && !e.IsAtomic() {
+			stack = append(stack, n)
 		}
 	}
 	return root
@@ -41,14 +52,14 @@ func (n *mdNode) soleChild() bool {
 }
 
 func (n *mdNode) firstChild() bool {
-	return n.parent != nil && len(n.parent.children) > 0 && n.parent.children[0] == n
+	return n.parent != nil && n.index == 0
 }
 
 func literalBody(n *mdNode) string {
 	var b []byte
 	for _, c := range n.children {
 		if c.ev.Type == TextEvent || c.ev.Type == CodeEvent {
-			b = append(b, c.text...)
+			b = append(b, c.ev.Text...)
 		}
 	}
 	return string(b)

@@ -1,6 +1,7 @@
 package mdflow
 
 import (
+	"context"
 	"iter"
 
 	"github.com/Wenrh2004/mdflow/token"
@@ -28,10 +29,10 @@ type CodeBlock struct {
 // CodeBlocks returns every code block in src. Ranging over it drives the
 // parser; breaking out of the range stops immediately.
 func (p *Parser) CodeBlocks(src string) iter.Seq[CodeBlock] {
-	return codeBlocks(p.EventsWithPositions(src))
+	return p.CodeBlocksContext(context.Background(), src)
 }
 
-func codeBlocks(seq iter.Seq[Event]) iter.Seq[CodeBlock] {
+func codeBlocks(ctx context.Context, seq iter.Seq[Event]) iter.Seq[CodeBlock] {
 	return func(yield func(CodeBlock) bool) {
 		var cur *CodeBlock
 		for e := range seq {
@@ -47,16 +48,13 @@ func codeBlocks(seq iter.Seq[Event]) iter.Seq[CodeBlock] {
 			case cur != nil && e.Type == TextEvent:
 				cur.Body += e.Text
 			case e.Type == LeaveEvent && cur != nil && e.Node == token.CodeBlock:
-				if !yield(*cur) {
+				// EOF closes an unclosed fence with a LeaveEvent too. Never
+				// publish a partial block if cancellation stopped the sequence.
+				if ctx.Err() != nil || !yield(*cur) {
 					return
 				}
 				cur = nil
 			}
-		}
-		// A consumer that stops the parser, or a stream cut off before the
-		// closing fence, still yields the block that was open.
-		if cur != nil {
-			yield(*cur)
 		}
 	}
 }

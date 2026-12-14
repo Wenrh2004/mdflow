@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -38,7 +39,7 @@ type container struct {
 	start      int
 	indent     int // visual columns consumed by a ListItem prefix
 	parentList int // ListItem: stable stack index of its owning List
-	openEvent  int // List or quote-style custom container: index of its held OpenBlock event
+	openEvent  int // List, item or quote-style custom container: index of its held OpenBlock event
 	tag        token.Tag
 	quoted     bool
 	fallback   string
@@ -90,6 +91,7 @@ type BlockState struct {
 	references        referenceResolver
 	document          *documentState
 	positions         *blockSource
+	listDefinitions   map[int]drive.ListDefinition
 	speculativeInline bool
 	previewTail       *previewTail // only on a compact patch snapshot
 }
@@ -108,6 +110,7 @@ func newBlockState(rules *RuleSet) *BlockState {
 func (s *BlockState) reset(rules *RuleSet) {
 	s.rules = rules
 	s.positions = nil
+	s.listDefinitions = nil
 	s.speculativeInline = false
 	clear(s.stack)
 	s.stack = s.stack[:0]
