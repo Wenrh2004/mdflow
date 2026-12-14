@@ -36,7 +36,10 @@ type blockStart struct {
 
 type blockRule struct{}
 
-func (blockRule) Name() string { return "raw_html_block" }
+func (blockRule) Name() string       { return "raw_html_block" }
+func (blockRule) StartBytes() []byte { return rawHTMLStartBytes }
+
+var rawHTMLStartBytes = []byte{'<'}
 
 // InterruptsParagraph is the pure probe used by the block parser's lazy
 // continuation decision. CommonMark block types 1-6 interrupt; type 7 does not.
@@ -84,7 +87,7 @@ func continueBlock(s *parser.BlockState, in parser.Line) bool {
 	if !isAccumulatorTag(tag) {
 		return false
 	}
-	if tag == accBlank && parser.IsBlank(line) {
+	if tag == accBlank && (parser.IsBlank(line) || s.EndsDelimitedContainer(in)) {
 		s.CloseLeaf()
 		return false
 	}

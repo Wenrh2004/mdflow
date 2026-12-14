@@ -61,6 +61,9 @@ type Parser struct {
 	pipeline []Middleware
 	chain    Middleware // pre-composed pipeline, nil when empty
 	pool     sync.Pool  // drive.Block, keyed to cfg
+	// headingIDs is fixed at construction. The duplicate counter is not: each
+	// document render owns one, so a shared Parser stays concurrency-safe.
+	headingIDs bool
 }
 
 // New builds the complete CommonMark 0.31.2 facade: package parser supplies the
@@ -102,6 +105,9 @@ func NewWith(p *parser.RuleSet, r renderer.Renderer, exts ...extension.Extension
 
 func newParser(cfg *Spec, pipeline []Middleware) *Parser {
 	p := &Parser{cfg: cfg, pipeline: pipeline}
+	if a, ok := cfg.Renderer.(renderer.HeadingAnchors); ok {
+		p.headingIDs = a.HeadingAnchorsEnabled()
+	}
 	if len(pipeline) > 0 {
 		// iterx.Compose is generic over the element type, but Middleware is a
 		// named func type, so a []Middleware will not spread into its variadic
@@ -141,7 +147,7 @@ func (p *Parser) WithExtensions(exts ...extension.Extension) *Parser {
 //		Transform(mdflow.ShiftHeadings(1))
 //
 // Options that add (WithExtensions, WithOutput, WithSafeLinks, WithURLPolicy,
-// WithHTML5) extend what the receiver already has. Options that replace
+// WithHTML5, WithHeadingIDs) extend what the receiver already has. Options that replace
 // (WithRules, WithRenderer, WithOnly) start from what they supply instead, as
 // they would in [New]; capabilities already applied to the receiver cannot be
 // subtracted.

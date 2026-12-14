@@ -65,8 +65,115 @@ func (p *Parser) TextContext(ctx context.Context, src string) (string, error) {
 
 // HeadingsContext is [Parser.Headings] with cancellation.
 func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, error) {
-	out := collectHeadings(p.EventsContext(ctx, src))
+	out := p.collectHeadings(p.EventsContext(ctx, src))
 	return out, ctx.Err()
+}
+
+// CodeBlocksContext is [Parser.CodeBlocks] with cancellation. Once ctx is
+// done the sequence stops yielding. Read ctx.Err after iteration for the reason.
+func (p *Parser) CodeBlocksContext(ctx context.Context, src string) iter.Seq[CodeBlock] {
+	return codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))
+}
+
+// TablesContext is [Parser.Tables] with cancellation, on the same terms as
+// [Parser.CodeBlocksContext].
+func (p *Parser) TablesContext(ctx context.Context, src string) iter.Seq[Table] {
+	return tables(ctx, p.EventsWithPositionsContext(ctx, src))
+}
+
+// MarkdownContext is [Parser.Markdown] with cancellation. On cancellation it
+// returns the Markdown serialised so far together with ctx.Err.
+func (p *Parser) MarkdownContext(ctx context.Context, src string) (string, error) {
+	if strings.Contains(src, "]:") {
+		return p.markdownWithDefinitions(ctx, src), ctx.Err()
+	}
+	return renderMarkdown(buildTree(p.EventsContext(ctx, src)), nil), ctx.Err()
+}
+
+// MdastContext is [Parser.Mdast] with cancellation.
+func (p *Parser) MdastContext(ctx context.Context, src string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root := buildTree(p.EventsWithPositionsContext(ctx, src))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	out, err := mdastJSON(src, root)
+	if err != nil {
+		return nil, err
+	}
+	return out, ctx.Err()
+}
+
+// ChunksContext is [Parser.Chunks] with cancellation, on the same terms as
+// [Parser.CodeBlocksContext].
+func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, counter TokenCounter) iter.Seq[Chunk] {
+	return func(yield func(Chunk) bool) {
+		if ctx.Err() != nil {
+			return
+		}
+		pk := packer{src: src, budget: budget, counter: counter}
+		var ids Slugger
+		var b *segBuild
+		depth := 0
+		for e := range p.EventsWithPositionsContext(ctx, src) {
+			if ctx.Err() != nil {
+				return
+			}
+			switch e.Type {
+			case EnterEvent:
+				if !e.IsBlock() {
+					if b != nil && b.inHeading && (e.Node == token.SoftBreak || e.Node == token.HardBreak) {
+						b.heading.WriteByte('\n')
+					}
+					continue
+				}
+				if depth == 0 {
+					b = &segBuild{source: clampRange(e.Source, len(src))}
+					if e.Node == token.Heading {
+						b.startHeading(e.Level, true)
+					}
+				} else if b != nil && e.Node == token.Heading {
+					b.startHeading(e.Level, false)
+				}
+				if !IsLeafNode(e.Node) {
+					depth++
+				}
+			case LeaveEvent:
+				if !e.IsBlock() {
+					continue
+				}
+				if b != nil && b.inHeading && e.Node == token.Heading {
+					b.finishHeading(p, &ids)
+				}
+				if !IsLeafNode(e.Node) && depth > 0 {
+					depth--
+				}
+				if depth == 0 && b != nil {
+					if c, ok := pk.add(b.done()); ok && (ctx.Err() != nil || !yield(c)) {
+						return
+					}
+					b = nil
+				}
+			case TextEvent, CodeEvent:
+				if b != nil && b.inHeading {
+					b.heading.WriteString(e.Text)
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if b != nil {
+			if c, ok := pk.add(b.done()); ok && (ctx.Err() != nil || !yield(c)) {
+				return
+			}
+		}
+		if pk.cur.End != 0 && ctx.Err() == nil {
+			yield(pk.chunk())
+		}
+	}
 }
 
 // EventsContext is [Parser.Events] with cancellation: once ctx is done the
@@ -74,7 +181,11 @@ func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, er
 // error itself — a consumer that needs the reason reads ctx.Err() after the
 // range, the way TextContext and HeadingsContext do.
 func (p *Parser) EventsContext(ctx context.Context, src string) iter.Seq[Event] {
-	raw := p.rawEventsContext(ctx, src)
+	return p.eventsContext(ctx, src, nil)
+}
+
+func (p *Parser) eventsContext(ctx context.Context, src string, defs map[int]drive.ListDefinition) iter.Seq[Event] {
+	raw := p.rawEventsContext(ctx, src, defs)
 	if p.chain == nil {
 		return raw
 	}
@@ -84,24 +195,28 @@ func (p *Parser) EventsContext(ctx context.Context, src string) iter.Seq[Event] 
 // renderToContext is [Parser.renderTo] with cancellation, mirroring its two
 // paths so the context spelling makes the same fast/slow choices.
 func (p *Parser) renderToContext(ctx context.Context, w renderer.Writer, src string) error {
+	ids := p.documentSlugs()
 	switch {
 	case p.chain == nil:
-		return p.renderDirectContext(ctx, w, src)
+		return p.renderDirectContext(ctx, w, src, ids)
 	default:
-		p.renderEvents(w, p.EventsContext(ctx, src))
+		p.renderEvents(w, p.EventsContext(ctx, src), ids)
 		return ctx.Err()
 	}
 }
 
 // renderDirectContext is [Parser.renderDirect] with a periodic cancellation
 // check on the line loop.
-func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src string) error {
+func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src string, ids *Slugger) error {
+	if ok, err := p.renderRegions(ctx, w, src); ok {
+		return err
+	}
 	bp := p.borrow()
 	defer p.release(bp)
 	driver := newBatchDriver(bp, src)
 	defer driver.Release()
 	render := func(ev token.BlockEvent, inlines []token.Inline) bool {
-		p.writeDocumentEvent(w, ev, inlines)
+		p.writeBlock(w, ev, inlines, ids)
 		return true
 	}
 	var (
@@ -127,13 +242,19 @@ func (p *Parser) renderDirectContext(ctx context.Context, w renderer.Writer, src
 
 // rawEventsContext is [Parser.rawEvents] that stops feeding lines once ctx is
 // done, so the sequence it drives ends cooperatively.
-func (p *Parser) rawEventsContext(ctx context.Context, src string) iter.Seq[Event] {
+func (p *Parser) rawEventsContext(ctx context.Context, src string, defs map[int]drive.ListDefinition) iter.Seq[Event] {
 	return func(yield func(Event) bool) {
 		bp := p.borrow()
 		defer p.release(bp)
+		if defs != nil {
+			bp.CaptureListDefinitions(defs)
+		}
 		driver := newBatchDriver(bp, src)
 		defer driver.Release()
 		emit := func(ev token.BlockEvent, inlines []token.Inline) bool {
+			if len(defs) != 0 && ev.Leaf.Node == token.Paragraph {
+				bindListDefinition(defs, ev.Seq, inlines)
+			}
 			return p.emitDocumentEvent(ev, inlines, yield)
 		}
 		ok := true

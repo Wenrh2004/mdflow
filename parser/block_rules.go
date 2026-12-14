@@ -144,6 +144,13 @@ func (setextHeadingRule) openBlockLine(s *BlockState, line blockLine) bool {
 }
 func (setextHeadingRule) interruptsParagraphBlockLine(blockLine) bool { return false }
 
+// MightRewriteParagraph reports a setext underline, which turns the open
+// paragraph into a heading instead of ending it.
+func (setextHeadingRule) MightRewriteParagraph(line Line) bool {
+	_, ok := parseSetextUnderlineLine(lineFrom(line))
+	return ok
+}
+
 // thematicBreakRule handles `---`, `***`, `___`.
 type thematicBreakRule struct{}
 

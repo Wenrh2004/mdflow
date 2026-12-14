@@ -195,3 +195,42 @@ func TestFootnoteRoundTripsEvents(t *testing.T) {
 	}
 	t.Fatal("footnote reference absent from events")
 }
+
+func TestHeadingFragmentsAvoidFootnoteIDs(t *testing.T) {
+	const src = "# Footnote Label\n# User Content Fn 1\n# User Content Fnref 1\n# User Content Fnref 1 2\n# Heading Footnote Label\n\nHi[^1] and [^1]\n\n[^1]: note\n"
+	base := mdflow.New(mdflow.WithHeadingIDs())
+	p := base.WithExtensions(footnote.Footnote).With(mdflow.WithHTML5())
+	heads := p.Headings(src)
+	if len(heads) != 5 {
+		t.Fatalf("headings: %v", heads)
+	}
+	if got := base.Headings(src)[0].ID; got != "footnote-label" {
+		t.Fatalf("extension affected original parser: %s", got)
+	}
+	got, toc := p.HTML(src), mdflow.TOC(heads)
+	for _, id := range []string{"footnote-label", "user-content-fn-1", "user-content-fnref-1", "user-content-fnref-1-2"} {
+		if strings.Count(got, `id="`+id+`"`) != 1 {
+			t.Errorf("expected one %q in %s", id, got)
+		}
+	}
+	for i, id := range []string{"heading-footnote-label", "heading-user-content-fn-1", "heading-user-content-fnref-1", "heading-user-content-fnref-1-2", "heading-footnote-label-1"} {
+		if heads[i].ID != id || !strings.Contains(toc, `href="#`+id+`"`) || !strings.Contains(got, `<h1 id="`+id+`"`) {
+			t.Errorf("heading %d: want %q in %v, %s and %s", i, id, heads, toc, got)
+		}
+	}
+	s, ps := p.Stream(), p.PatchStream()
+	var buf strings.Builder
+	var ops []mdflow.Patch
+	for i := range len(src) {
+		part := src[i : i+1]
+		buf.WriteString(s.Feed(part))
+		ops = append(ops, ps.Feed(part)...)
+		if mdflow.ApplyPatches(append(ops, ps.Provisional()...)) != buf.String()+s.Provisional() {
+			t.Fatalf("preview differs after %q", src[:i+1])
+		}
+	}
+	buf.WriteString(s.Finish())
+	if buf.String() != got || mdflow.ApplyPatches(append(ops, ps.Finish()...)) != got {
+		t.Fatalf("inconsistent render for %s", src)
+	}
+}

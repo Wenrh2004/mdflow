@@ -32,6 +32,65 @@ func (s *BlockState) PushQuotedContainer(tag token.Tag, fallback string) {
 	s.pushContainer(container{node: token.CustomContainer, tag: tag, quoted: true, fallback: fallback})
 }
 
+func (c *container) delimited() bool {
+	return c != nil && c.node == token.CustomContainer && !c.quoted
+}
+
+// PushDelimitedContainer opens a block with explicit opening and closing
+// markers and no per-line prefix. Its children use the regular block grammar.
+// Suppressed children are parsed in isolation, so they cannot register
+// references or publish events. Nested suppression uses the same isolation.
+func (s *BlockState) PushDelimitedContainer(tag token.Tag, suppress bool) {
+	s.closeLeaf()
+	if suppress && !s.discarding {
+		child := newBlockState(s.rules)
+		child.discarding = true
+		child.PushDelimitedContainer(tag, false)
+		s.noteDirectChild()
+		lf := s.beginLeaf(token.CustomLeaf)
+		lf.kind, lf.scratch = leafDiscarded, child
+		return
+	}
+	if s.top().delimited() {
+		s.delimitedEnds[len(s.delimitedEnds)-1]++
+	} else {
+		s.delimitedEnds = append(s.delimitedEnds, len(s.stack)+1)
+	}
+	s.pushContainer(container{node: token.CustomContainer, tag: tag})
+}
+
+// EndsDelimitedContainer is a pure probe for continuations which end on
+// the enclosing marker as well as a blank line. A leaf rule that recognises
+// such markers supplies ClosingTag. Fences keep their own terminators.
+func (s *BlockState) EndsDelimitedContainer(line Line) bool {
+	top := s.top()
+	if !top.delimited() {
+		return false
+	}
+	for _, rule := range s.rules.leafRules {
+		if r, ok := rule.(interface{ ClosingTag(Line) token.Tag }); ok && r.ClosingTag(line) == top.tag {
+			return true
+		}
+	}
+	return false
+}
+
+// CloseDelimitedContainer consumes a matching closing line. A marker cannot
+// close through another container. Ordinary prefix loss and EOF close these
+// frames through the same stack as lists and quotes.
+func (s *BlockState) CloseDelimitedContainer(tag token.Tag) bool {
+	top := s.top()
+	if !top.delimited() || top.tag != tag {
+		return false
+	}
+	s.closeLeaf()
+	if p := s.positions; p != nil {
+		p.extendContainer(p.line.stop)
+	}
+	s.closeContainersFrom(len(s.stack) - 1)
+	return true
+}
+
 // InListItem reports whether the current block's immediate parent is a list
 // item. Final tight/loose layout is intentionally unavailable while the item is
 // open: a later blank line can still change it until the surrounding list
@@ -42,7 +101,7 @@ func (s *BlockState) InListItem() bool {
 }
 
 func (s *BlockState) noteBlankLine(blankFrom, matched int) {
-	if blankFrom < 0 {
+	if blankFrom < 0 || s.listDepth == 0 {
 		return
 	}
 	if matched > len(s.stack) {
@@ -58,6 +117,9 @@ func (s *BlockState) noteBlankLine(blankFrom, matched int) {
 		return
 	}
 	for i := matched - 1; i >= blankFrom; i-- {
+		if s.stack[i].delimited() {
+			return // a blank inside a delimited block belongs to its body
+		}
 		if s.stack[i].node == token.ListItem {
 			s.stack[i].pending = true
 			return

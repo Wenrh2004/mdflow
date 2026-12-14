@@ -294,7 +294,7 @@ var forEmail = base.
 
 | Method | Effect |
 | --- | --- |
-| `With(opt...)` | derive with construction options (`WithSafeLinks()`, `WithURLPolicy(…)`, …) |
+| `With(opt...)` | derive with construction options (`WithSafeLinks()`, `WithHeadingIDs()`, `WithURLPolicy(…)`, …) |
 | `WithExtensions(ext...)` | derive with extra syntax/renderer capabilities |
 | `Transform(mw...)` | append event middlewares |
 | `Map(f)` | rewrite every event |
@@ -358,7 +358,29 @@ and titles have no separate events. Middleware that rebuilds an `Event` must
 copy `Source` to preserve the range.
 
 Prebuilt folds: `Text(src)` (markup-stripped plain text) and `Headings(src)`
-(the outline), each in a single pass with no rendering.
+(the outline), each in a single pass with no rendering. `Heading.ID` is the
+de-duplicated `Slugify` fragment. `TOC(headings)` folds that outline into a
+nested list of fragment links. `WithHeadingIDs()` writes the same fragments
+as `id` attributes. Heading HTML stays CommonMark by default. Filtering the
+outline preserves links to the original headings. The footnote extension
+reserves its fragment names, including for references defined later.
+
+`CodeBlocks(src)` yields each fenced or indented code block,
+including an unclosed final fence, with its language, info string, meta and
+source range. `Tables` on a parser that has `table.Table` enabled yields each
+GFM table as rows of cell text plus column alignment. `Chunks(src, budget,
+counter)` splits along the heading hierarchy under a token budget; the counter
+is pluggable. On overflow, a heading moves to the next chunk when the
+section so far fits there. A code block or table stays intact. Each chunk
+carries the heading breadcrumb in effect where it starts, and the byte range
+it was cut from.
+
+`Markdown(src)` serialises the parsed document back to Markdown, after any
+middleware, which is how model output is normalised and a transformed event
+stream is written out again. On CommonMark input with no middleware,
+`HTML(Markdown(src))` equals `HTML(src)`. `Mdast(src)` exports mdast-compatible
+JSON for front ends. Positions in that JSON use the same byte offsets as
+`Range`.
 
 ### Streaming
 
@@ -397,7 +419,7 @@ decides whether it is a table header.
 
 Committed output still follows the normal parser rules. On `Finish()` (or
 `Writer.Close()`), syntax that never closed reverts to its normal parse, often
-as literal text. The planned LLM profile (#9) should enable this option.
+as literal text. The [AI profile](ai) also leaves `SpeculativeTail` opt-in.
 
 ### Extending
 
@@ -422,9 +444,29 @@ md := mdflow.New().WithExtensions(nofollow)
 ```
 
 No type assertion: `renderer.OverrideNode` goes through the capability
-interface and reports whether the renderer took it. `Parser.WithExtensions`
+interface and reports whether the renderer took it. `renderer.OverrideLeaf`
+is the same seam for a built-in block — a code highlighter wraps
+`token.CodeBlock` without replacing the renderer. `Parser.WithExtensions`
 deep-copies the rule set and renderer, so `md` is a new parser and the one it
 derived from is untouched.
+
+With a leaf or text override, `PatchStream` uses custom blocks carrying the actual
+renderer output. Blocks commit at the same boundaries as `Stream`. Previews
+still cover the incomplete tail. Escape literal code in a custom wrapper,
+using Go's standard `html` package in this example.
+
+```go
+highlight := extension.Capability{
+    Name: "code-highlight",
+    Output: func(r renderer.Renderer) {
+        renderer.OverrideLeaf(r, token.CodeBlock, func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
+            w.WriteString(`<div class="highlight"><pre><code>`)
+            w.WriteString(html.EscapeString(leaf.Content))
+            w.WriteString("</code></pre></div>\n")
+        })
+    },
+}
+```
 
 `strikethrough.Strikethrough` in `extension/strikethrough` is the smallest
 complete capability — one inline rule, one tag registration — and `table.Table`
@@ -628,13 +670,18 @@ wiki-style resources.
 prose. It also recognises `\(…\)` and `\[…\]`. Enable it with `math.Math`,
 `memos.Memos` or `all.New()`. The default `mdflow.New()` leaves math disabled.
 See the [math extension](extension/math) for delimiter rules and rendering.
-The planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9)
-should include this capability.
+The [AI profile](ai) enables both delimiter styles.
 
 **CJK-friendly Markdown** is available through the opt-in [`cjk.Friendly`](extension/cjk)
 capability. It adapts emphasis around CJK punctuation and suppresses soft breaks
-between CJK characters. `mdflow.New()` and `all.New()` leave it disabled. The
-planned [LLM profile (#9)](https://github.com/Wenrh2004/mdflow/issues/9) should include it.
+between CJK characters. `mdflow.New()` and `all.New()` leave it disabled.
+
+**Model transcripts** use the opt-in [`ai`](ai) module. `ai.New()` combines
+GFM, math, CJK, footnotes, [citations](extension/citation) and
+[reasoning containers](extension/container) with link filtering and a
+default policy that refuses absolute images. `p.Stream()` waits for forward
+references. `ai.Stream(p)` seals unresolved shortcuts after one later block,
+so a definition supplied after that point cannot change committed output.
 
 **Lark / Feishu document blocks** are an opt-in module,
 [`extension/lark`](extension/lark). `lark.Convert` writes the public docx
@@ -828,9 +875,8 @@ are skipped, which is every module today.
 - **Performance numbers, allocation counts, and binary size.**
 - **Within-document parallelism.** No such API ships in v0.1.0. A `Parser` is
   immutable and safe to share, and a server runs one document per goroutine.
-- **Open issues as if they were features.** The LLM profile (#9), structured
-  extraction (#10), and leaf-level renderer overrides (#11) are not in
-  v0.1.0.
+- **Open issues as a release plan.** Check the [changelog](CHANGELOG.md)
+  for the features included in a particular release.
 
 Importing `@v0.1.0` works after the tags are pushed. Until then the version
 does not exist on the module proxy.

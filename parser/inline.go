@@ -23,12 +23,17 @@ import (
 //
 // statePool recycles InlineState (including its scratch arrays), so a document
 // with hundreds of leaf blocks shares a handful of buffers instead of
-// allocating per block. triggers is a bitmap of "bytes that could start an
-// inline construct", which powers the no-markup fast path.
+// allocating per block. triggers is the bitmap of bytes that can start an
+// inline construct; the scanner stops on them. blocksFastPath is the subset
+// that disables the no-markup fast path. A [FastPathBypass] rule does not set
+// those bits; a byte shared with any other rule still does. bypass holds the
+// probes used when no blocksFastPath byte is present.
 type InlineRules struct {
 	rules            [256][]InlineRule // dense: indexed per input byte on the hot loop
 	post             []inlinePost
 	triggers         [256]bool
+	blocksFastPath   [256]bool
+	bypass           []FastPathBypass
 	emphasisFlanking EmphasisFlanking
 	emphasisPolicy   EmphasisPolicy
 	softBreakPolicy  SoftBreakPolicy
@@ -93,7 +98,8 @@ func (p *InlineRules) startContext(
 	// Fast path: most prose contains no inline trigger byte at all. Emit a
 	// single text token aliasing src (zero copy) and skip the item sequence,
 	// delimiter pairing and flattening machinery entirely. Escaping remains the
-	// renderer's job; only bytes registered by syntax rules force the slow path.
+	// renderer's job. Bytes owned only by a FastPathBypass rule do not force
+	// this path; MightMatch does, when the leaf might actually match.
 	if !p.hasTrigger(src) {
 		src = strings.TrimRight(src, " \t")
 		if src == "" {
@@ -326,11 +332,21 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	return &inlineCursor{state: &cloned}
 }
 
-// hasTrigger reports whether src contains any byte that could start an inline
-// construct.
+// IsTrigger reports whether b can start an inline rule. The rule may still
+// decline after inspecting the rest of the input.
+func (p *InlineRules) IsTrigger(b byte) bool { return p.triggers[b] }
+
+// hasTrigger reports whether src must take the slow inline scanner.
+// Ordinary trigger bytes do. A FastPathBypass rule's bytes do not, unless
+// its MightMatch says the leaf might contain a match.
 func (p *InlineRules) hasTrigger(src string) bool {
 	for i := 0; i < len(src); i++ {
-		if p.triggers[src[i]] {
+		if p.blocksFastPath[src[i]] {
+			return true
+		}
+	}
+	for _, rule := range p.bypass {
+		if rule.MightMatch(src) {
 			return true
 		}
 	}
@@ -392,6 +408,7 @@ type InlineState struct {
 	sealLocal       bool
 	hasTextBoundary bool
 	speculative     bool
+	spanScan        *spanScan // only set on an isolated scan of a hidden span
 }
 
 type inlineMemoSlot struct {
@@ -432,6 +449,12 @@ func (s *InlineState) Memo(key token.Tag, init func() InlineMemo) InlineMemo {
 	if key == token.NoTag {
 		panic("mdflow/parser: inline memo key must be a private tag")
 	}
+	return s.memo(key, init)
+}
+
+// NoTag is reserved for the parser's own span stack. The public API above
+// rejects it, so extensions cannot overwrite that state.
+func (s *InlineState) memo(key token.Tag, init func() InlineMemo) InlineMemo {
 	for i := range s.memos {
 		if s.memos[i].key == key {
 			return s.memos[i].value
@@ -454,6 +477,17 @@ func (s *InlineState) resetMemos() {
 
 // Advance moves the scan offset forward by n bytes.
 func (s *InlineState) Advance(n int) { s.pos += n }
+
+// Suppress skips n source bytes without emitting them. Unlike Advance, it
+// keeps adjacent text in separate tokens with disjoint source ranges.
+func (s *InlineState) Suppress(n int) {
+	s.flush()
+	if s.tail != noInlineIndex && s.items[s.tail].tok.Node != textBoundary {
+		s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
+		s.hasTextBoundary = true
+	}
+	s.Advance(n)
+}
 
 // AddWork adds n to this parse's deterministic work count. A rule whose match
 // scans more than a constant number of bytes should report that span, so its
@@ -663,6 +697,7 @@ type bracket struct {
 	prev            int
 	sourceStart     int
 	image           bool
+	closed          bool
 }
 
 type pendingReference struct {

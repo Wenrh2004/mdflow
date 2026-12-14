@@ -179,6 +179,17 @@ func BenchmarkTextExtract(b *testing.B) {
 	})
 }
 
+func BenchmarkMixedRegions(b *testing.B) {
+	src := MixedRegionsDoc(80)
+	b.Run("mdflow", func(b *testing.B) {
+		b.SetBytes(int64(len(src)))
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sink(parser.HTML(src))
+		}
+	})
+}
+
 func BenchmarkProse(b *testing.B) {
 	src := ProseDoc(200)
 	b.Run("mdflow", func(b *testing.B) {
@@ -218,6 +229,41 @@ func BenchmarkParallel(b *testing.B) {
 				sink(renderGomark(src))
 			}
 		})
+	})
+}
+
+// TestProseFastPathAllocations guards the no-markup fast path. GFM autolink
+// literals once registered almost every letter as an inline trigger and
+// allocated an email-scan memo per leaf, which took BenchmarkProse from 3
+// allocs/op to about one allocation per paragraph. The count has to stay
+// flat as the document grows.
+func TestProseFastPathAllocations(t *testing.T) {
+	cases := []struct {
+		name string
+		html func(string) string
+	}{
+		{"all", parser.HTML},
+		{"gfm", mdflowGFM.HTML},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			small := proseHTMLAllocs(tc.html, 20)
+			large := proseHTMLAllocs(tc.html, 80)
+			t.Logf("prose HTML allocs/op: 20 sections=%.1f, 80 sections=%.1f", small, large)
+			if small > 12 || large > 12 {
+				t.Fatalf("plain prose allocated %.0f and %.0f times, want a handful (no-markup fast path)", small, large)
+			}
+			if large-small > 2 {
+				t.Fatalf("plain prose allocations grew from %.1f to %.1f; the fast path should stay flat as leaves are added", small, large)
+			}
+		})
+	}
+}
+
+func proseHTMLAllocs(html func(string) string, sections int) float64 {
+	src := ProseDoc(sections)
+	return testing.AllocsPerRun(30, func() {
+		sink(html(src))
 	})
 }
 

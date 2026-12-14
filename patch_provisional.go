@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wenrh2004/mdflow/internal/drive"
+	"github.com/Wenrh2004/mdflow/parser"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -21,7 +22,7 @@ type patchText struct {
 	base string
 }
 
-func (t *patchText) advance(text string) string {
+func (t *patchText) advance(text string, rules *parser.InlineRules) string {
 	before := t.cut
 	for !t.stopped && t.scanned < len(text) {
 		at := t.scanned
@@ -38,6 +39,10 @@ func (t *patchText) advance(text string) string {
 				t.cut = at
 			}
 			t.word = at + 1
+		case c >= utf8.RuneSelf && rules.IsTrigger(c):
+			// An extension may replace a multi-byte opener and its entire
+			// span, even across spaces. No bytes of this word are durable.
+			t.stopped = true
 		case patchLetter(c), c >= '0' && c <= '9', c >= 0x80, strings.IndexByte(".,!?':;-+", c) >= 0:
 		default:
 			t.stopped = true
@@ -68,7 +73,7 @@ func (s *PatchStream) advanceText(id int, text string, pending bool) {
 	if len(text) == 0 || pending && !patchLetter(text[0]) {
 		return
 	}
-	body := leaf.text.advance(text)
+	body := leaf.text.advance(text, s.stream.p.cfg.Rules.Inline())
 	leaf.bodyBytes += len(body)
 	s.ops = addPatchBody(s.ops, id, body)
 }
@@ -100,10 +105,18 @@ func (s *PatchStream) Provisional() []Patch {
 	if s.stream.closed {
 		return nil
 	}
+	if s.rendered {
+		return []Patch{{Op: PatchOpReplaceTail, HTML: s.stream.Provisional()}}
+	}
 	events, offset, suppressed := s.snapshot()
 	stack, ops := s.snapshotLayout(events, suppressed)
 	var out strings.Builder
 	p := s.stream.p
+	var ids *Slugger
+	if p.headingIDs {
+		cloned := s.ids.preview()
+		ids = &cloned
+	}
 	for _, e := range events {
 		ev := e.ev
 		if ev.Type == token.CloseBlock {
@@ -117,6 +130,9 @@ func (s *PatchStream) Provisional() []Patch {
 			continue
 		}
 		node := p.patchNode(ev)
+		if ids != nil && ev.Type == token.LeafBlock && ev.Leaf.Node == token.Heading {
+			node.Attrs.ID = p.headingID(ids, headingInlineText(e.inlines))
+		}
 		existing := s.leaf != nil && ev.Seq == s.leaf.node.ID && !suppressed
 		if existing && (s.leaf.node.Kind != node.Kind || s.leaf.node.Attrs != node.Attrs) {
 			ops = append(ops, Patch{Op: PatchOpPatch, ID: node.ID, Kind: node.Kind, Attrs: node.Attrs})

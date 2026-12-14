@@ -50,7 +50,7 @@ lint:
 # enough to catch a regression in CI, short enough not to stall it.
 FUZZTIME ?= 20s
 fuzz:
-	@set -e; for m in . all; do \
+	@set -e; for m in . all ai; do \
 		for t in $$(cd $$m && go test -list '^Fuzz' . | grep '^Fuzz'); do \
 			echo "== $$m $$t =="; (cd $$m && go test -run '^$$' -fuzz "^$$t$$" -fuzztime=$(FUZZTIME) .); \
 		done; \
