@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Wenrh2004/mdflow/internal/drive"
+	"github.com/Wenrh2004/mdflow/renderer/html"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -63,12 +64,15 @@ type Patch struct {
 // wrappers for custom nodes. A custom leaf without wrappers appends its
 // complete rendered HTML. XHTML controls the thematic break spelling.
 type Attrs struct {
-	Tight      *bool  `json:"tight,omitempty"`
-	Ordered    bool   `json:"ordered,omitempty"`
-	Start      int    `json:"start,omitempty"`
-	Level      int    `json:"level,omitempty"`
-	Info       string `json:"info,omitempty"`
-	Language   string `json:"language,omitempty"`
+	Tight    *bool  `json:"tight,omitempty"`
+	Ordered  bool   `json:"ordered,omitempty"`
+	Start    int    `json:"start,omitempty"`
+	Level    int    `json:"level,omitempty"`
+	Info     string `json:"info,omitempty"`
+	Language string `json:"language,omitempty"`
+	// ID is the heading fragment when heading anchors are enabled. It is not
+	// the block ordinal; that is Patch.ID.
+	ID         string `json:"id,omitempty"`
 	Align      string `json:"align,omitempty"`
 	Header     bool   `json:"header,omitempty"`
 	Newline    bool   `json:"newline,omitempty"`
@@ -100,6 +104,11 @@ func (p Patch) MarshalJSON() ([]byte, error) {
 // Stream, it uses direct rendering before event middleware. Use one session
 // per document.
 //
+// A leaf or text override can replace the entire literal prefix. With
+// either override or a different renderer, all blocks use custom ops and
+// become durable at the same boundaries as Stream. Their tag is the node
+// name for built-ins. Provisional still covers the entire uncommitted tail.
+//
 // Accumulate Feed results as durable operations. For each UI refresh, apply
 // them followed by the current Provisional result. Finish returns the last
 // durable operations, giving the complete HTML without a provisional tail.
@@ -114,12 +123,17 @@ func (p Patch) MarshalJSON() ([]byte, error) {
 // so a long paragraph without spaces (including a CJK run) can also remain
 // in the provisional suffix.
 type PatchStream struct {
-	stream *Stream
-	ops    []Patch
-	next   int // ordinal of the next complete block event
-	stack  []patchFrame
-	leaf   *patchLeaf
-	table  patchPreview
+	stream   *Stream
+	rendered bool
+	ops      []Patch
+	next     int // ordinal of the next complete block event
+	stack    []patchFrame
+	leaf     *patchLeaf
+	table    patchPreview
+	// ids mirrors Stream.ids for the patch protocol. ApplyPatches rebuilds
+	// heading tags from attributes, so the fragment has to travel on the open
+	// rather than inside renderer output. Provisional clones it.
+	ids Slugger
 }
 
 type patchFrame struct {
@@ -150,7 +164,9 @@ type patchPreview struct {
 // to the underlying session. SpeculativeTail changes only Provisional.
 func (p *Parser) PatchStream(opts ...StreamOption) *PatchStream {
 	s := &PatchStream{stream: p.Stream(opts...)}
-	s.stream.patchObserver = s.consume
+	h, builtIn := p.cfg.Renderer.(*html.Renderer)
+	s.rendered = !builtIn || !h.AllowsIncrementalBlocks()
+	s.stream.patches = s
 	return s
 }
 
@@ -165,14 +181,17 @@ func (s *PatchStream) Feed(chunk string) []Patch {
 		return nil
 	}
 	s.stream.Feed(chunk)
-	s.advance()
+	if !s.rendered {
+		s.advance()
+	}
 	return s.takeOps()
 }
 
 // Finish emits the remaining durable operations. Repeated calls are empty.
 func (s *PatchStream) Finish() []Patch {
 	s.stream.Finish()
-	s.stream.patchObserver = nil
+	s.stream.patches = nil
+	s.ids = Slugger{}
 	s.stack, s.leaf, s.table = nil, nil, patchPreview{}
 	return s.takeOps()
 }
@@ -181,6 +200,36 @@ func (s *PatchStream) takeOps() []Patch {
 	ops := s.ops
 	s.ops = nil
 	return ops
+}
+
+// consumeRendered preserves the exact bytes emitted by the live renderer.
+// A hook can depend on the complete block. Calling it again or appending a
+// literal prefix in advance would change the result.
+func (s *PatchStream) consumeRendered(ev token.BlockEvent, body string) {
+	if ev.Type == token.CloseBlock {
+		last := len(s.stack) - 1
+		id := s.stack[last].node.ID
+		s.stack = s.stack[:last]
+		s.ops = append(s.ops, Patch{Op: PatchOpClose, ID: id, Attrs: Attrs{Suffix: body}})
+		return
+	}
+	kind, tag := ev.Container, ev.Tag
+	if ev.Type == token.LeafBlock {
+		kind, tag = ev.Leaf.Node, ev.Leaf.Tag
+	}
+	node := Patch{Op: PatchOpOpen, ID: ev.Seq, Kind: "custom", Attrs: Attrs{Tag: kind.String()}}
+	if kind == token.CustomLeaf || kind == token.CustomContainer {
+		node.Attrs.Tag = tag.String()
+	}
+	if ev.Type == token.OpenBlock {
+		node.Attrs.Container, node.Attrs.Prefix = true, body
+		s.ops = append(s.ops, node)
+		s.stack = append(s.stack, patchFrame{node: node})
+		return
+	}
+	s.ops = append(s.ops, node)
+	s.ops = addPatchBody(s.ops, ev.Seq, body)
+	s.ops = append(s.ops, Patch{Op: PatchOpClose, ID: ev.Seq})
 }
 
 func (s *PatchStream) consume(ev token.BlockEvent, inlines []token.Inline) {
@@ -203,6 +252,9 @@ func (s *PatchStream) consume(ev token.BlockEvent, inlines []token.Inline) {
 		return
 	}
 	node := s.stream.p.patchNode(ev)
+	if s.stream.p.headingIDs && ev.Type == token.LeafBlock && ev.Leaf.Node == token.Heading {
+		node.Attrs.ID = s.stream.p.headingID(&s.ids, headingInlineText(inlines))
+	}
 	bodyBytes := 0
 	if leaf := s.leaf; leaf != nil {
 		bodyBytes = leaf.bodyBytes

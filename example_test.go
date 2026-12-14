@@ -2,6 +2,7 @@ package mdflow_test
 
 import (
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"slices"
@@ -148,6 +149,45 @@ func ExampleParser_NewWriter() {
 	// Output:
 	// <h1>Streamed</h1>
 	// <p>Hello, <em>world</em>.</p>
+}
+
+// A leaf override replaces a built-in block the way OverrideNode replaces an
+// inline. The hook owns the whole block, including its wrapper.
+func Example_leafOverride() {
+	highlight := extension.Capability{
+		Name: "code-highlight",
+		Output: func(r renderer.Renderer) {
+			renderer.OverrideLeaf(r, token.CodeBlock, func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
+				w.WriteString(`<div class="highlight"><pre><code>`)
+				w.WriteString(html.EscapeString(leaf.Content))
+				w.WriteString("</code></pre></div>\n")
+			})
+		},
+	}
+
+	fmt.Print(mdflow.New().WithExtensions(highlight).HTML("```\nfmt.Println(1)\n```\n"))
+	// Output:
+	// <div class="highlight"><pre><code>fmt.Println(1)
+	// </code></pre></div>
+}
+
+// Heading anchors are opt-in. The id is the de-duplicated slug, and TOC links
+// to those same fragments.
+func ExampleWithHeadingIDs() {
+	src := "# Intro\n\n## Intro\n"
+	p := mdflow.New(mdflow.WithHeadingIDs())
+	fmt.Print(p.HTML(src))
+	fmt.Print(mdflow.TOC(p.Headings(src)))
+	// Output:
+	// <h1 id="intro">Intro</h1>
+	// <h2 id="intro-1">Intro</h2>
+	// <ul>
+	// <li><a href="#intro">Intro</a>
+	// <ul>
+	// <li><a href="#intro-1">Intro</a></li>
+	// </ul>
+	// </li>
+	// </ul>
 }
 
 // With joins construction options to a chain.

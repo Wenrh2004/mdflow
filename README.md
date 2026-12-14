@@ -294,7 +294,7 @@ var forEmail = base.
 
 | Method | Effect |
 | --- | --- |
-| `With(opt...)` | derive with construction options (`WithSafeLinks()`, `WithURLPolicy(…)`, …) |
+| `With(opt...)` | derive with construction options (`WithSafeLinks()`, `WithHeadingIDs()`, `WithURLPolicy(…)`, …) |
 | `WithExtensions(ext...)` | derive with extra syntax/renderer capabilities |
 | `Transform(mw...)` | append event middlewares |
 | `Map(f)` | rewrite every event |
@@ -358,7 +358,12 @@ and titles have no separate events. Middleware that rebuilds an `Event` must
 copy `Source` to preserve the range.
 
 Prebuilt folds: `Text(src)` (markup-stripped plain text) and `Headings(src)`
-(the outline), each in a single pass with no rendering.
+(the outline), each in a single pass with no rendering. `Heading.ID` is the
+de-duplicated `Slugify` fragment. `TOC(headings)` folds that outline into a
+nested list of fragment links. `WithHeadingIDs()` writes the same fragments
+as `id` attributes. Heading HTML stays CommonMark by default. Filtering the
+outline preserves links to the original headings. The footnote extension
+reserves its fragment names, including for references defined later.
 
 ### Streaming
 
@@ -422,9 +427,29 @@ md := mdflow.New().WithExtensions(nofollow)
 ```
 
 No type assertion: `renderer.OverrideNode` goes through the capability
-interface and reports whether the renderer took it. `Parser.WithExtensions`
+interface and reports whether the renderer took it. `renderer.OverrideLeaf`
+is the same seam for a built-in block — a code highlighter wraps
+`token.CodeBlock` without replacing the renderer. `Parser.WithExtensions`
 deep-copies the rule set and renderer, so `md` is a new parser and the one it
 derived from is untouched.
+
+With a leaf or text override, `PatchStream` uses custom blocks carrying the actual
+renderer output. Blocks commit at the same boundaries as `Stream`. Previews
+still cover the incomplete tail. Escape literal code in a custom wrapper,
+using Go's standard `html` package in this example.
+
+```go
+highlight := extension.Capability{
+    Name: "code-highlight",
+    Output: func(r renderer.Renderer) {
+        renderer.OverrideLeaf(r, token.CodeBlock, func(w renderer.Writer, leaf token.Leaf, _ []token.Inline, _ renderer.Renderer) {
+            w.WriteString(`<div class="highlight"><pre><code>`)
+            w.WriteString(html.EscapeString(leaf.Content))
+            w.WriteString("</code></pre></div>\n")
+        })
+    },
+}
+```
 
 `strikethrough.Strikethrough` in `extension/strikethrough` is the smallest
 complete capability — one inline rule, one tag registration — and `table.Table`
@@ -819,9 +844,8 @@ are skipped, which is every module today.
 - **Performance numbers, allocation counts, and binary size.**
 - **Within-document parallelism.** No such API ships in v0.1.0. A `Parser` is
   immutable and safe to share, and a server runs one document per goroutine.
-- **Open issues as if they were features.** The LLM profile (#9), structured
-  extraction (#10), and leaf-level renderer overrides (#11) are not in
-  v0.1.0.
+- **Open issues as a release plan.** Check the [changelog](CHANGELOG.md)
+  for the features included in a particular release.
 
 Importing `@v0.1.0` works after the tags are pushed. Until then the version
 does not exist on the module proxy.

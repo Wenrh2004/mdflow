@@ -8,9 +8,10 @@
 //  2. Everything writes into an io.Writer, so rendering streams and never
 //     materialises a document-sized intermediate string.
 //  3. Renderer dispatches through a table keyed by node kind / custom tag
-//     (markdown-it's renderer.rules). Built-ins can be replaced via OverrideNode
-//     and new node types registered via RegisterCustom, so an extension can
-//     define both new syntax and its output without forking this package.
+//     (markdown-it's renderer.rules). Built-in inlines can be replaced via
+//     OverrideNode, built-in leaves via OverrideLeaf, and new node types
+//     registered via RegisterCustom, so an extension can define both new
+//     syntax and its output without forking this package.
 //
 // Escaping is streamed directly to the destination. CommonMark's HTML output
 // escapes &, <, > and ", while leaving apostrophes untouched.
@@ -30,7 +31,8 @@ import (
 
 // Renderer is the default HTML renderer.
 type Renderer struct {
-	overrides map[token.Node]renderer.InlineRenderFunc
+	overrides     map[token.Node]renderer.InlineRenderFunc
+	leafOverrides map[token.Node]renderer.LeafRenderFunc
 	// Custom dispatch is indexed by token.Tag, not keyed by a string: a tag is a
 	// small dense integer, so a handler lookup is a bounds check and a load
 	// instead of hashing a string on every node of the document.
@@ -47,6 +49,12 @@ type Renderer struct {
 	// URLPolicy, when set, vets every link and image destination after the
 	// SafeLinks scheme check. See [URLPolicy]; mdflow.WithURLPolicy sets it.
 	URLPolicy URLPolicy
+	// HeadingAnchors writes an id attribute on each heading when the Writer
+	// implements [renderer.HeadingID]. It is off by default so output stays
+	// byte-for-byte CommonMark. mdflow.WithHeadingIDs turns it on and supplies
+	// the fragments.
+	HeadingAnchors     bool
+	headingSlugFilters []func(string) string
 }
 
 // NewRenderer builds the default HTML renderer.
@@ -65,6 +73,8 @@ var (
 	_ renderer.CustomLeafRegistrar      = (*Renderer)(nil)
 	_ renderer.CustomContainerRegistrar = (*Renderer)(nil)
 	_ renderer.NodeOverrider            = (*Renderer)(nil)
+	_ renderer.LeafOverrider            = (*Renderer)(nil)
+	_ renderer.HeadingAnchors           = (*Renderer)(nil)
 	_ renderer.VoidElementCloser        = (*Renderer)(nil)
 )
 
@@ -73,6 +83,38 @@ var (
 func (h *Renderer) OverrideNode(node token.Node, fn renderer.InlineRenderFunc) {
 	h.overrides[node] = fn
 }
+
+// OverrideLeaf replaces how a built-in leaf block renders. It implements
+// [renderer.LeafOverrider]. Passing [token.CustomLeaf] replaces every custom
+// leaf; register those by tag with [Renderer.RegisterCustomLeaf] instead.
+func (h *Renderer) OverrideLeaf(node token.Node, fn renderer.LeafRenderFunc) {
+	if h.leafOverrides == nil {
+		h.leafOverrides = make(map[token.Node]renderer.LeafRenderFunc)
+	}
+	h.leafOverrides[node] = fn
+}
+
+// AllowsIncrementalBlocks reports whether the patch protocol can supply
+// built-in block wrappers and append plain words before the leaf closes.
+func (h *Renderer) AllowsIncrementalBlocks() bool {
+	return len(h.leafOverrides) == 0 && h.overrides[token.Text] == nil
+}
+
+// AddHeadingSlugFilter implements [renderer.HeadingSlugPolicy].
+func (h *Renderer) AddHeadingSlugFilter(fn func(string) string) {
+	h.headingSlugFilters = append(h.headingSlugFilters, fn)
+}
+
+// HeadingSlug applies extension policies in registration order.
+func (h *Renderer) HeadingSlug(base string) string {
+	for _, filter := range h.headingSlugFilters {
+		base = filter(base)
+	}
+	return base
+}
+
+// HeadingAnchorsEnabled implements [renderer.HeadingAnchors].
+func (h *Renderer) HeadingAnchorsEnabled() bool { return h.HeadingAnchors }
 
 // RegisterCustom registers rendering for a [token.Custom] inline tag. It
 // implements [renderer.CustomRegistrar].
@@ -117,24 +159,40 @@ func put[T any](s []T, tag token.Tag, v T) []T {
 // without the original seeing them. It implements [renderer.Cloner].
 func (h *Renderer) Clone() renderer.Renderer {
 	out := &Renderer{
-		overrides:  make(map[token.Node]renderer.InlineRenderFunc, len(h.overrides)),
-		custom:     slices.Clone(h.custom),
-		customLeaf: slices.Clone(h.customLeaf),
-		customCont: slices.Clone(h.customCont),
-		XHTML:      h.XHTML,
-		SafeLinks:  h.SafeLinks,
-		URLPolicy:  h.URLPolicy,
+		overrides:          make(map[token.Node]renderer.InlineRenderFunc, len(h.overrides)),
+		leafOverrides:      make(map[token.Node]renderer.LeafRenderFunc, len(h.leafOverrides)),
+		custom:             slices.Clone(h.custom),
+		customLeaf:         slices.Clone(h.customLeaf),
+		customCont:         slices.Clone(h.customCont),
+		XHTML:              h.XHTML,
+		SafeLinks:          h.SafeLinks,
+		URLPolicy:          h.URLPolicy,
+		HeadingAnchors:     h.HeadingAnchors,
+		headingSlugFilters: slices.Clone(h.headingSlugFilters),
 	}
 	maps.Copy(out.overrides, h.overrides)
+	maps.Copy(out.leafOverrides, h.leafOverrides)
 	return out
 }
 
 // RenderLeaf implements Renderer.
 func (h *Renderer) RenderLeaf(w renderer.Writer, leaf token.Leaf, inlines []token.Inline) {
+	if fn := h.leafOverrides[leaf.Node]; fn != nil {
+		fn(w, leaf, inlines, h)
+		return
+	}
 	switch leaf.Node {
 	case token.Heading:
 		level := min(max(leaf.Level, 1), 6)
-		w.WriteString(headingOpen[level])
+		if id := h.headingID(w); id != "" {
+			w.WriteString("<h")
+			w.WriteByte('0' + byte(level))
+			w.WriteString(` id="`)
+			writeEscaped(w, id)
+			w.WriteString(`">`)
+		} else {
+			w.WriteString(headingOpen[level])
+		}
 		h.RenderInlines(w, inlines)
 		w.WriteString(headingClose[level])
 	case token.Paragraph:
@@ -188,10 +246,11 @@ var (
 	headingClose = [7]string{"", "</h1>\n", "</h2>\n", "</h3>\n", "</h4>\n", "</h5>\n", "</h6>\n"}
 )
 
-// AllowsDirectPlainBlocks reports whether every inline node written by
+// AllowsDirectPlainBlocks reports whether every node written by
 // the direct paragraph and heading path still uses the built-in renderer.
 func (h *Renderer) AllowsDirectPlainBlocks() bool {
-	return h.overrides[token.Text] == nil && h.overrides[token.SoftBreak] == nil && h.overrides[token.HardBreak] == nil
+	return !h.HeadingAnchors && h.leafOverrides[token.Heading] == nil && h.leafOverrides[token.Paragraph] == nil &&
+		h.overrides[token.Text] == nil && h.overrides[token.SoftBreak] == nil && h.overrides[token.HardBreak] == nil
 }
 
 // WriteEscaped writes s with CommonMark's HTML escapes and allocates nothing.
@@ -216,6 +275,20 @@ func (h *Renderer) WriteHardBreak(w renderer.Writer) {
 	w.WriteString("<br")
 	h.CloseVoidElement(w)
 	w.WriteByte('\n')
+}
+
+// headingID returns the fragment to write, or "" when anchors are off or the
+// writer is not carrying one. An empty fragment is not written: id="" is not
+// valid HTML.
+func (h *Renderer) headingID(w renderer.Writer) string {
+	if !h.HeadingAnchors {
+		return ""
+	}
+	carrier, ok := w.(renderer.HeadingID)
+	if !ok {
+		return ""
+	}
+	return carrier.HeadingID()
 }
 
 // RenderContainer implements Renderer.

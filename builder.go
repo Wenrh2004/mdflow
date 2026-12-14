@@ -181,3 +181,27 @@ func WithURLPolicy(policy html.URLPolicy) Option {
 		})
 	}
 }
+
+// WithHeadingIDs writes an id attribute on each heading. The fragment comes
+// from [Slugify], de-duplicated within the document (intro, then intro-1,
+// intro-2). The same fragments are [Heading.ID] and the hrefs [TOC] emits, so
+// an outline links to the anchors in the body.
+//
+// It is opt-in. The default profile stays byte-for-byte CommonMark and does
+// not add ids. The option applies to the HTML renderer and is ignored by any
+// other. Counters are per document, not stored on the shared renderer, so a
+// Parser with heading ids stays safe for concurrent use.
+//
+// A leaf override registered for [token.Heading] replaces this markup. The
+// Writer passed to that override implements [renderer.HeadingID] for the
+// duration of the heading, which is how a custom heading still uses the
+// de-duplicated fragment.
+func WithHeadingIDs() Option {
+	return func(b *Builder) {
+		b.tweak(func(r renderer.Renderer) {
+			if h, ok := r.(*html.Renderer); ok {
+				h.HeadingAnchors = true
+			}
+		})
+	}
+}

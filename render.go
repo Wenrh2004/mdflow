@@ -41,39 +41,67 @@ func (p *Parser) Render(w io.Writer, src string) error {
 // unified event stream is never materialised — the functional layer is strictly
 // pay-for-what-you-use.
 func (p *Parser) renderTo(w renderer.Writer, src string) {
+	ids := p.documentSlugs()
 	switch {
 	case p.chain == nil:
-		p.renderDirect(w, src)
+		p.renderDirect(w, src, ids)
 	default:
-		p.renderEvents(w, p.Events(src))
+		p.renderEvents(w, p.Events(src), ids)
 	}
 }
 
-// writeDocumentEvent is the one place completed document events become markup.
-// The document driver has already resolved the leaf's inline phase.
+// documentSlugs is a fresh duplicate counter for one document, or nil when
+// heading anchors are off. Nil keeps the default render path free of the
+// extra writer and the map.
+func (p *Parser) documentSlugs() *Slugger {
+	if !p.headingIDs {
+		return nil
+	}
+	return &Slugger{}
+}
+
+// writeDocumentEvent renders one completed block with no heading-id state.
+// Single-node renders (a custom container's prefix, for example) use it.
+// A walk of a whole document uses [Parser.writeBlock] so heading fragments
+// stay unique in document order.
 func (p *Parser) writeDocumentEvent(w renderer.Writer, ev token.BlockEvent, inlines []token.Inline) {
-	if ev.Type == token.LeafBlock {
-		p.cfg.Renderer.RenderLeaf(w, ev.Leaf, inlines)
-	} else {
-		p.cfg.Renderer.RenderContainer(w, ev)
-	}
+	p.writeBlock(w, ev, inlines, nil)
 }
 
-func (p *Parser) renderDirect(w renderer.Writer, src string) {
+// writeBlock is the one place completed document events become markup.
+// The document driver has already resolved the leaf's inline phase.
+// ids, when non-nil, assigns the heading its de-duplicated fragment.
+func (p *Parser) writeBlock(w renderer.Writer, ev token.BlockEvent, inlines []token.Inline, ids *Slugger) {
+	if ev.Type != token.LeafBlock {
+		p.cfg.Renderer.RenderContainer(w, ev)
+		return
+	}
+	out := w
+	if ids != nil && ev.Leaf.Node == token.Heading {
+		out = &headingAnchorWriter{Writer: w, id: p.headingID(ids, headingInlineText(inlines))}
+	}
+	p.cfg.Renderer.RenderLeaf(out, ev.Leaf, inlines)
+}
+
+// headingAnchorWriter carries one heading's fragment into the renderer. It
+// exists only for the duration of that RenderLeaf call.
+type headingAnchorWriter struct {
+	renderer.Writer
+	id string
+}
+
+func (w *headingAnchorWriter) HeadingID() string { return w.id }
+
+func (p *Parser) renderDirect(w renderer.Writer, src string, ids *Slugger) {
 	if ok, _ := p.renderRegions(context.Background(), w, src); ok {
 		return
 	}
-	p.renderMachine(w, src)
-}
-
-// renderMachine feeds every line through the block state machine.
-func (p *Parser) renderMachine(w renderer.Writer, src string) {
 	bp := p.borrow()
 	defer p.release(bp)
 	driver := newBatchDriver(bp, src)
 	defer driver.Release()
 	render := func(ev token.BlockEvent, inlines []token.Inline) bool {
-		p.writeDocumentEvent(w, ev, inlines)
+		p.writeBlock(w, ev, inlines, ids)
 		return true
 	}
 	drive.EachLine(src, func(line string) bool {
@@ -85,7 +113,7 @@ func (p *Parser) renderMachine(w renderer.Writer, src string) {
 // renderEvents reconstructs leaves from a (possibly transformed) event stream
 // and feeds them to the same Renderer, so a middleware chain and the fast path
 // produce identical markup for identical events.
-func (p *Parser) renderEvents(w renderer.Writer, seq iter.Seq[Event]) {
+func (p *Parser) renderEvents(w renderer.Writer, seq iter.Seq[Event], ids *Slugger) {
 	var (
 		leaf     token.Leaf
 		inlines  []token.Inline
@@ -100,7 +128,7 @@ func (p *Parser) renderEvents(w renderer.Writer, seq iter.Seq[Event]) {
 				if leaf.Literal {
 					leaf.Content = codeBody.String()
 				}
-				p.cfg.Renderer.RenderLeaf(w, leaf, inlines)
+				p.writeBlock(w, token.BlockEvent{Type: token.LeafBlock, Leaf: leaf}, inlines, ids)
 				inLeaf, inlines = false, inlines[:0]
 				continue
 			}
