@@ -67,6 +67,10 @@ The `bench` module is not published.
   `http`, `https`, `mailto`, `tel`, and relative references, after entity
   decoding. `WithURLPolicy` and `html.AllowImageHosts` vet destinations;
   a refused image is rendered as its alt text.
+- Optional `parser.BlockStart` and `parser.ParagraphRewriter` describe block
+  starts and paragraph rewrites. `RuleSet.ClassifyDocumentLine` and
+  `PlainLiteral` support direct HTML output for proven literal regions.
+  Undeclared extensions keep the ordinary block parser.
 - Reference-expansion and GFM table-padding budgets keep output linear in the
   input (cmark's `max(input, 100 KiB)` expansion floor, and cmark-gfm's limit
   of 512 Ki synthesised table cells).
@@ -78,6 +82,8 @@ The `bench` module is not published.
   `LeafRule`, `InlineRule`, and the document-definition seam). A new output
   format implements `renderer.Renderer`; custom nodes and cloning are optional
   capabilities.
+- Optional `parser.FastPathBypass` allows an inline rule to exclude matches in
+  plain prose. Trigger bytes still participate in the full inline scan.
 - Official GFM 0.29 syntax via `gfm.GFM`: tables (including alignment,
   escaped pipes, and a pipeless continuation row), strikethrough of one or
   two matching tildes (three or more stay literal; output is `<del>`), task

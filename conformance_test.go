@@ -169,3 +169,22 @@ func TestStrictCommonMarkReferences(t *testing.T) {
 		}
 	}
 }
+
+// CommonMark 0.31.2 §6.6: an inline processing instruction consists of
+// "<?", content, then "?>". Its opening '?' cannot also close it.
+func TestCommonMarkInlineProcessingInstruction(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(internalrawhtml.UnsafeHTML))
+	for _, tc := range []struct{ src, want string }{
+		{"a <?>*x*?>", "<p>a <?>*x*?></p>\n"},
+		{"a <?>*x*<?> *y*", "<p>a <?>*x*<?> <em>y</em></p>\n"},
+		{"a <?><!--x<?>", "<p>a <?><!--x<?></p>\n"},
+		{"a <?>*x*", "<p>a &lt;?&gt;<em>x</em></p>\n"},
+		{"a <??>*x*", "<p>a <??><em>x</em></p>\n"},
+		{"a <?x?>*x*?>", "<p>a <?x?><em>x</em>?&gt;</p>\n"},
+	} {
+		if got := p.HTML(tc.src); got != tc.want {
+			t.Errorf("%q: got %q want %q", tc.src, got, tc.want)
+		}
+		checkPatches(t, p, tc.src, 1)
+	}
+}

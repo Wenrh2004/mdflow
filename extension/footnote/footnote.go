@@ -114,7 +114,10 @@ func (referenceRule) Match(s *parser.InlineState) bool {
 
 type definitionRule struct{}
 
-func (definitionRule) Name() string { return "footnote_definition" }
+func (definitionRule) Name() string       { return "footnote_definition" }
+func (definitionRule) StartBytes() []byte { return footnoteStartBytes }
+
+var footnoteStartBytes = []byte{'['}
 
 func definitionStart(line parser.Line) (label, body string) {
 	src, indent := stripIndent(line)

@@ -105,7 +105,33 @@ func possibleHeader(s *parser.BlockState) (string, bool) {
 // than buffering the document, which keeps the parser single-pass.
 type tableRule struct{}
 
-func (tableRule) Name() string { return "table" }
+func (tableRule) Name() string       { return "table" }
+func (tableRule) StartBytes() []byte { return tableStartBytes }
+
+// tableStartBytes are the bytes that can begin a delimiter row after at most
+// three spaces. The header line itself looks like a paragraph; MightRewriteParagraph
+// is the one-line lookahead that keeps it from being emitted early.
+var tableStartBytes = []byte{'|', ':', '-'}
+
+// MightRewriteParagraph reports a delimiter row, which promotes the open
+// paragraph into a table header.
+func (tableRule) MightRewriteParagraph(line parser.Line) bool {
+	text := line.Text
+	if delimiterIndent(text) > 3 || !strings.ContainsRune(text, '-') || onlyHyphens(text) {
+		return false
+	}
+	// Anything outside the delimiter alphabet is ordinary paragraph text.
+	// Rejecting it here avoids allocating a cell split for "- item".
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case ' ', '\t', '\v', '\f', '|', ':', '-':
+		default:
+			return false
+		}
+	}
+	_, ok := parseDelimiterRow(text)
+	return ok
+}
 
 func (tableRule) Open(s *parser.BlockState, in parser.Line) bool {
 	if s.AccumulatorTag() == tableTag {

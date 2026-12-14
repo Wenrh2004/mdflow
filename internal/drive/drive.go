@@ -49,6 +49,9 @@ type Block interface {
 	PrepareProvisional()
 	// Reset rewinds the machine for reuse from a pool.
 	Reset()
+	// AtDocumentRest reports whether no container, leaf, or held container
+	// event is open. The next source line is then a new top-level block.
+	AtDocumentRest() bool
 }
 
 // PatchBlock is the read-only frontier used by an explicitly enabled patch

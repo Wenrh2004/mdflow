@@ -29,19 +29,27 @@ type Positionable interface {
 	WithSourcePositions() Positioned
 }
 
+// NextLine returns the text and exclusive end of a logical line. The caller
+// supplies a valid line start. Searching both endings together keeps a run of
+// bare CRs linear, even if the first LF is at the very end of the document.
+func NextLine(src string, start int) (string, int) {
+	i := strings.IndexAny(src[start:], "\r\n")
+	if i < 0 {
+		return src[start:], len(src)
+	}
+	stop := start + i
+	end := stop + 1
+	if src[stop] == '\r' && end < len(src) && src[end] == '\n' {
+		end++
+	}
+	return src[start:stop], end
+}
+
 // EachSourceLine reports the byte offsets of a line and its full ending.
 func EachSourceLine(src string, fn func(line string, start, end int) bool) bool {
 	for start := 0; start < len(src); {
-		i := strings.IndexAny(src[start:], "\r\n")
-		if i < 0 {
-			return fn(src[start:], start, len(src))
-		}
-		stop := start + i
-		end := stop + 1
-		if src[stop] == '\r' && end < len(src) && src[end] == '\n' {
-			end++
-		}
-		if !fn(src[start:stop], start, end) {
+		line, end := NextLine(src, start)
+		if !fn(line, start, end) {
 			return false
 		}
 		start = end

@@ -2,6 +2,7 @@ package mdflow
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"iter"
 	"strings"
@@ -92,6 +93,9 @@ type headingAnchorWriter struct {
 func (w *headingAnchorWriter) HeadingID() string { return w.id }
 
 func (p *Parser) renderDirect(w renderer.Writer, src string, ids *Slugger) {
+	if ok, _ := p.renderRegions(context.Background(), w, src); ok {
+		return
+	}
 	bp := p.borrow()
 	defer p.release(bp)
 	driver := newBatchDriver(bp, src)
