@@ -41,7 +41,13 @@ The `bench` module is not published.
   `MapText`, `Drop`, and `Unwrap`. Sequence combinators live in `iterx`
   (`Map`, `FilterMap`, `Filter`, `Reject`, `TakeWhile`, `Take`, `Reduce`,
   `Each`, `Count`, `Find`, `Compose`). `Text` and `Headings` fold a document
-  in one pass. `EventsWithPositions` and `LineCol` report half-open byte
+  in one pass. `CodeBlocks` yields fenced and indented code blocks, including
+  an unclosed final fence, with language, info, meta and source range.
+  `Parser.Tables` yields GFM tables as cell text plus alignment when the
+  table extension is enabled. `Chunks` splits a document along its heading
+  hierarchy under a pluggable token budget without cutting a code block or
+  table. `Markdown` serialises events back to Markdown, and `Mdast` exports
+  mdast-compatible JSON. `EventsWithPositions` and `LineCol` report half-open byte
   ranges and 1-based line and byte column. Context-cancellable and `[]byte`
   entry points sit beside the string API.
 - Incremental input. `Parser.Stream` returns HTML that has become final from

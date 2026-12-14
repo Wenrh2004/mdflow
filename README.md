@@ -358,7 +358,21 @@ and titles have no separate events. Middleware that rebuilds an `Event` must
 copy `Source` to preserve the range.
 
 Prebuilt folds: `Text(src)` (markup-stripped plain text) and `Headings(src)`
-(the outline), each in a single pass with no rendering.
+(the outline). `CodeBlocks(src)` yields each fenced or indented code block,
+including an unclosed final fence, with its language, info string, meta and
+source range. `Tables` on a parser that has `table.Table` enabled yields each
+GFM table as rows of cell text plus column alignment. `Chunks(src, budget,
+counter)` splits along the heading hierarchy under a token budget; the counter
+is pluggable and a code block or table is never cut in half. Each chunk
+carries the heading breadcrumb in effect where it starts, and the byte range
+it was cut from.
+
+`Markdown(src)` serialises the parsed document back to Markdown, after any
+middleware, which is how model output is normalised and a transformed event
+stream is written out again. On CommonMark input with no middleware,
+`HTML(Markdown(src))` equals `HTML(src)`. `Mdast(src)` exports mdast-compatible
+JSON for front ends. Positions in that JSON use the same byte offsets as
+`Range`.
 
 ### Streaming
 

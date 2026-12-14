@@ -12,6 +12,7 @@ import (
 // The extraction terminals: read a document for its structure or its words
 // rather than rendering it. Blocks yields block structure without inline
 // parsing; Text and Headings walk the unified stream once and collect.
+// Code blocks, tables and retrieval chunks live beside them.
 
 // Blocks returns block structure only, without expanding inline content. Leaf
 // contents are the raw, unparsed text — useful for outlines, indexing and

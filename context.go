@@ -69,6 +69,115 @@ func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, er
 	return out, ctx.Err()
 }
 
+// CodeBlocksContext is [Parser.CodeBlocks] with cancellation. Once ctx is
+// done the sequence stops yielding. Read ctx.Err after iteration for the reason.
+func (p *Parser) CodeBlocksContext(ctx context.Context, src string) iter.Seq[CodeBlock] {
+	return codeBlocks(p.EventsWithPositionsContext(ctx, src))
+}
+
+// TablesContext is [Parser.Tables] with cancellation, on the same terms as
+// [Parser.CodeBlocksContext].
+func (p *Parser) TablesContext(ctx context.Context, src string) iter.Seq[Table] {
+	return tables(p.EventsWithPositionsContext(ctx, src))
+}
+
+// MarkdownContext is [Parser.Markdown] with cancellation. On cancellation it
+// returns the Markdown serialised so far together with ctx.Err.
+func (p *Parser) MarkdownContext(ctx context.Context, src string) (string, error) {
+	return renderMarkdown(buildTree(p.EventsContext(ctx, src))), ctx.Err()
+}
+
+// MdastContext is [Parser.Mdast] with cancellation.
+func (p *Parser) MdastContext(ctx context.Context, src string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	root := buildTree(p.EventsWithPositionsContext(ctx, src))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	out, err := mdastJSON(src, root)
+	if err != nil {
+		return nil, err
+	}
+	return out, ctx.Err()
+}
+
+// ChunksContext is [Parser.Chunks] with cancellation, on the same terms as
+// [Parser.CodeBlocksContext].
+func (p *Parser) ChunksContext(ctx context.Context, src string, budget int, counter TokenCounter) iter.Seq[Chunk] {
+	if counter == nil {
+		counter = RuneTokens
+	}
+	if budget < 0 {
+		budget = 0
+	}
+	return func(yield func(Chunk) bool) {
+		if ctx.Err() != nil {
+			return
+		}
+		pk := packer{src: src, budget: budget, counter: counter}
+		var b *segBuild
+		depth := 0
+		for e := range p.EventsWithPositionsContext(ctx, src) {
+			if ctx.Err() != nil {
+				return
+			}
+			switch e.Type {
+			case EnterEvent:
+				if !e.IsBlock() {
+					if b != nil && b.inHeading && (e.Node == token.SoftBreak || e.Node == token.HardBreak) {
+						b.heading.WriteByte('\n')
+					}
+					continue
+				}
+				if depth == 0 {
+					b = &segBuild{source: clampRange(e.Source, len(src))}
+					if e.Node == token.Heading {
+						b.startHeading(e.Level, true)
+					}
+				} else if b != nil && e.Node == token.Heading {
+					b.startHeading(e.Level, false)
+				}
+				if !IsLeafNode(e.Node) {
+					depth++
+				}
+			case LeaveEvent:
+				if !e.IsBlock() {
+					continue
+				}
+				if b != nil && b.inHeading && e.Node == token.Heading {
+					b.finishHeading()
+				}
+				if !IsLeafNode(e.Node) && depth > 0 {
+					depth--
+				}
+				if depth == 0 && b != nil {
+					if c, ok := pk.add(b.done()); ok && !yield(c) {
+						return
+					}
+					b = nil
+				}
+			case TextEvent, CodeEvent:
+				if b != nil && b.inHeading {
+					b.heading.WriteString(e.Text)
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if b != nil {
+			if c, ok := pk.add(b.done()); ok && !yield(c) {
+				return
+			}
+		}
+		if c, ok := pk.finish(); ok {
+			yield(c)
+		}
+	}
+}
+
 // EventsContext is [Parser.Events] with cancellation: once ctx is done the
 // sequence stops yielding, so a range over it ends cooperatively. It carries no
 // error itself — a consumer that needs the reason reads ctx.Err() after the
