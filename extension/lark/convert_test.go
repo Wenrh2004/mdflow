@@ -5,8 +5,33 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/token"
 )
+
+func TestConvertEventsCustomLeaf(t *testing.T) {
+	// A footnote's final paragraph, for example, is a non-literal custom
+	// leaf. Its inline events reflect any edits made by middleware.
+	tag := token.NewTag("example.org/extension.note")
+	events := []mdflow.Event{
+		{Type: mdflow.EnterEvent, Node: token.CustomLeaf, Tag: tag, Content: "original"},
+		{Type: mdflow.TextEvent, Text: "see "},
+		{Type: mdflow.CodeEvent, Text: "updated"},
+		{Type: mdflow.LeaveEvent, Node: token.CustomLeaf, Tag: tag},
+	}
+	doc := ConvertEvents(slices.Values(events)).Document
+	if len(doc.Blocks) != 1 || doc.Blocks[0].Text == nil {
+		t.Fatalf("missing custom leaf body: %s", mustJSON(doc))
+	}
+	want := []TextElement{runEl("see ", style{}), runEl("updated", style{code: true})}
+	if !reflect.DeepEqual(doc.Blocks[0].Text.Elements, want) {
+		t.Fatalf("custom leaf text: %s", mustJSON(doc))
+	}
+}
 
 func TestEmpty(t *testing.T) {
 	got := Convert("")
@@ -59,6 +84,28 @@ func TestParagraphStyles(t *testing.T) {
 	}
 }
 
+func TestEmptyHeadings(t *testing.T) {
+	// CommonMark 0.31.2 example 79.
+	doc := Convert("## \n#\n### ###\n").Document
+	if !slices.Equal(blockTypes(doc), []int{BlockHeading2, BlockHeading1, BlockHeading3}) {
+		t.Fatalf("heading levels: %s", mustJSON(doc))
+	}
+	for _, h := range []*Text{doc.Blocks[0].Heading2, doc.Blocks[1].Heading1, doc.Blocks[2].Heading3} {
+		if h == nil || len(h.Elements) != 1 || h.Elements[0].TextRun.Content != "" {
+			t.Fatalf("expected an empty heading: %s", mustJSON(doc))
+		}
+	}
+}
+
+func TestImageOnlyHeading(t *testing.T) {
+	doc := Convert("## ![cat](cat.png)\n\nnext").Document
+	if !slices.Equal(blockTypes(doc), []int{BlockHeading2, BlockImage, BlockText}) ||
+		doc.Blocks[0].Heading2.Elements[0].TextRun.Content != "" ||
+		doc.Blocks[1].Image.Caption.Content != "cat" {
+		t.Fatalf("image-only heading: %s", mustJSON(doc))
+	}
+}
+
 func TestHeadingsQuoteDividerAndLists(t *testing.T) {
 	src := "# Title\n\n> quote\n\n---\n\n- bullet\n\n1. first\n2. second\n\npara\n\n3. third\n"
 	got := Convert(src)
@@ -102,6 +149,30 @@ func TestNestedList(t *testing.T) {
 	}
 }
 
+func TestListItemKeepsTextAfterChildren(t *testing.T) {
+	for _, tc := range []struct {
+		src   string
+		first int
+		after string
+	}{
+		{"- - child\n\n  after", BlockBullet, "after"},
+		{"- ![img](a) end", BlockImage, " end"},
+		{"- [x] ![img](a) end", BlockImage, " end"},
+	} {
+		doc := Convert(tc.src).Document
+		item := doc.Blocks[0]
+		if len(item.Children) != 2 {
+			t.Errorf("%q: expected two ordered children: %s", tc.src, mustJSON(doc))
+			continue
+		}
+		first := blockByID(t, doc, item.Children[0])
+		after := blockByID(t, doc, item.Children[1])
+		if first.BlockType != tc.first || after.Text == nil || after.Text.Elements[0].TextRun.Content != tc.after {
+			t.Errorf("%q: misplaced text: %s", tc.src, mustJSON(doc))
+		}
+	}
+}
+
 func TestQuoteContainer(t *testing.T) {
 	got := Convert("> one\n>\n> two\n")
 	doc := got.Document
@@ -131,6 +202,25 @@ func TestTaskList(t *testing.T) {
 	}
 	if numbered.BlockType != BlockTodo || numbered.Todo.Style.Sequence != "" {
 		t.Fatalf("numbered task keeps no sequence: %s", mustJSON(numbered))
+	}
+}
+
+func TestImageOnlyTaskItems(t *testing.T) {
+	doc := Convert("- [x] ![proof](proof.png)\n1. [ ] ![draft](draft.png)").Document
+	if !slices.Equal(blockTypes(doc), []int{BlockTodo, BlockTodo}) {
+		t.Fatalf("task items: %s", mustJSON(doc))
+	}
+	for i, done := range []bool{true, false} {
+		item := blockByID(t, doc, doc.FirstLevelBlockIDs[i])
+		style := item.Todo.Style
+		if style.Done == nil || *style.Done != done || style.Sequence != "" ||
+			item.Todo.Elements[0].TextRun.Content != "" || len(item.Children) != 1 {
+			t.Fatalf("task: %s", mustJSON(item))
+		}
+		child := blockByID(t, doc, item.Children[0])
+		if child.BlockType != BlockImage || child.ParentID != item.BlockID {
+			t.Fatalf("image: %s", mustJSON(child))
+		}
 	}
 }
 
@@ -229,6 +319,22 @@ func TestImage(t *testing.T) {
 	}
 }
 
+func TestNestedImageCaption(t *testing.T) {
+	doc := Convert("![a ![b](inner) c](outer) ![d](next)").Document
+	if !slices.Equal(blockTypes(doc), []int{BlockImage, BlockText, BlockImage}) {
+		t.Fatalf("nested image escaped its caption: %s", mustJSON(doc))
+	}
+	first, gap, next := doc.Blocks[0], doc.Blocks[1], doc.Blocks[2]
+	if first.Image.Caption.Content != "a b c" || gap.Text.Elements[0].TextRun.Content != " " ||
+		next.Image.Caption.Content != "d" {
+		t.Fatalf("image boundaries: %s", mustJSON(doc))
+	}
+	want := []BlockImageURL{{BlockID: first.BlockID, ImageURL: "outer"}, {BlockID: next.BlockID, ImageURL: "next"}}
+	if !slices.Equal(doc.BlockIDToImageURLs, want) {
+		t.Fatalf("image URLs: %v", doc.BlockIDToImageURLs)
+	}
+}
+
 func TestLinkEncoding(t *testing.T) {
 	got := Convert("[a](<https://example.com/a b>)\n")
 	link := got.Document.Blocks[0].Text.Elements[0].TextRun.TextElementStyle.Link
@@ -274,6 +380,19 @@ func TestTable(t *testing.T) {
 	}
 	if _, ok := indexFirstLevel(doc, table.Children[0]); ok {
 		t.Fatal("cell is first-level")
+	}
+}
+
+func TestEmptyCellKeepsAlignment(t *testing.T) {
+	doc := Convert("| a | b |\n| --- | ---: |\n| x |  |\n").Document
+	table := doc.Blocks[0].Table
+	cell := blockByID(t, doc, table.Cells[3])
+	if len(cell.Children) != 1 {
+		t.Fatalf("empty cell: %s", mustJSON(cell))
+	}
+	content := blockByID(t, doc, cell.Children[0]).Text
+	if content == nil || content.Style.Align != AlignRight || content.Elements[0].TextRun.Content != "" {
+		t.Fatalf("expected an empty right-aligned text block: %s", mustJSON(content))
 	}
 }
 
@@ -324,6 +443,44 @@ func TestRawSVGStaysText(t *testing.T) {
 		if block.BlockType == BlockBoard {
 			t.Fatalf("raw svg block %s", mustJSON(got.Document))
 		}
+	}
+}
+
+func TestAdjacentRunAllocations(t *testing.T) {
+	// A caller may feed the same style in many separate events. The run
+	// should grow geometrically, without allocating a new string per event.
+	allocs := func(count int) float64 {
+		events := make([]mdflow.Event, count+2)
+		events[0] = mdflow.Event{Type: mdflow.EnterEvent, Node: token.Paragraph}
+		for i := 1; i <= count; i++ {
+			events[i] = mdflow.Event{Type: mdflow.TextEvent, Node: token.Text, Text: "ab"}
+		}
+		events[count+1] = mdflow.Event{Type: mdflow.LeaveEvent, Node: token.Paragraph}
+		var result Result
+		n := testing.AllocsPerRun(10, func() {
+			result = ConvertEvents(slices.Values(events))
+		})
+		runs := result.Document.Blocks[0].Text.Elements
+		if len(runs) != 1 || runs[0].TextRun.Content != strings.Repeat("ab", count) {
+			t.Fatalf("incorrect run for %d adjacent events", count)
+		}
+		return n
+	}
+	if small, large := allocs(256), allocs(1024); large > 2*small {
+		t.Fatalf("allocations for 256 vs 1024 events: %.0f vs %.0f", small, large)
+	}
+}
+
+func TestRunBoundaries(t *testing.T) {
+	doc := Convert("a\nb **c\nd** e\nf![caption](src)g\nh\n\ni\nj").Document
+	if !slices.Equal(blockTypes(doc), []int{BlockText, BlockImage, BlockText, BlockText}) {
+		t.Fatalf("block boundaries: %s", mustJSON(doc))
+	}
+	want := []TextElement{runEl("a\nb ", style{}), runEl("c\nd", style{bold: true}), runEl(" e\nf", style{})}
+	if !reflect.DeepEqual(doc.Blocks[0].Text.Elements, want) ||
+		!reflect.DeepEqual(doc.Blocks[2].Text.Elements, []TextElement{runEl("g\nh", style{})}) ||
+		!reflect.DeepEqual(doc.Blocks[3].Text.Elements, []TextElement{runEl("i\nj", style{})}) {
+		t.Fatalf("run boundaries: %s", mustJSON(doc))
 	}
 }
 
@@ -397,4 +554,33 @@ func mustJSON(v any) []byte {
 		return []byte(err.Error())
 	}
 	return raw
+}
+
+func TestConvertEventsUsesTextAndCodeEventType(t *testing.T) {
+	p := Parser().Map(func(e mdflow.Event) mdflow.Event {
+		switch e.Type {
+		case mdflow.TextEvent:
+			return mdflow.Event{Type: mdflow.TextEvent, Text: "edited"}
+		case mdflow.CodeEvent:
+			e.Type = mdflow.TextEvent
+		}
+		return e
+	})
+	for _, tc := range []struct{ src, want string }{
+		{"A `x` B", "editedxedited"},
+		{"~~~\ncode\n~~~\n", "edited"},
+	} {
+		doc := ConvertEvents(p.Events(tc.src)).Document
+		if len(doc.Blocks) != 1 {
+			t.Fatalf("lost block: %s", mustJSON(doc))
+		}
+		block := doc.Blocks[0]
+		text := block.Text
+		if block.Code != nil {
+			text = block.Code
+		}
+		if text == nil || len(text.Elements) != 1 || text.Elements[0].TextRun.Content != tc.want {
+			t.Fatalf("%q: %s", tc.src, mustJSON(doc))
+		}
+	}
 }

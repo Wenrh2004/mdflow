@@ -3,6 +3,7 @@ package lark
 import (
 	"iter"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,6 +55,11 @@ func Convert(src string) Result {
 func ConvertEvents(events iter.Seq[mdflow.Event]) Result {
 	c := newConv()
 	for e := range events {
+		// Middleware may rebuild a text or code event without setting Node.
+		// Its Type is authoritative, just as it is in Event.InlineToken.
+		if e.Type == mdflow.TextEvent || e.Type == mdflow.CodeEvent {
+			e.Node = e.InlineToken().Node
+		}
 		if e.IsBlock() {
 			if e.Type == mdflow.LeaveEvent {
 				c.leaveBlock(e)
@@ -109,7 +115,6 @@ type node struct {
 	align    int
 	sequence string
 	done     bool
-	task     *bool
 	runs     []run
 	code     string
 	language int
@@ -120,8 +125,6 @@ type node struct {
 	cols     int
 	rowCells int
 	header   bool
-	tookText bool
-	sealed   bool
 	children []*node
 }
 
@@ -156,19 +159,19 @@ type conv struct {
 	root  *node
 	stack []*frame
 
-	mode     int
-	leafKind kind
-	level    int
-	pieces   []piece
-	styles   []style
-	task     *bool
-	trimLead bool
-	inImage  bool
-	imageAlt strings.Builder
-	imageDst string
-	codeInfo string
-	codeBody strings.Builder
-	literal  strings.Builder
+	mode       int
+	leafKind   kind
+	level      int
+	pieces     []piece
+	runText    strings.Builder
+	styles     []style
+	trimLead   bool
+	imageDepth int
+	imageAlt   strings.Builder
+	imageDst   string
+	codeInfo   string
+	codeBody   strings.Builder
+	literal    strings.Builder
 }
 
 func newConv() *conv {
@@ -269,6 +272,8 @@ func (c *conv) enterCustomLeaf(e mdflow.Event) {
 		if e.Literal {
 			c.mode = modeLiteral
 			c.literal.Reset()
+		} else {
+			c.startInline(kindText, 0)
 		}
 	}
 }
@@ -280,6 +285,8 @@ func (c *conv) leaveCustomLeaf(e mdflow.Event) {
 	default:
 		if c.mode == modeLiteral {
 			c.finishLiteral()
+		} else {
+			c.finishParagraph()
 		}
 	}
 }
@@ -327,9 +334,6 @@ func (c *conv) finishCell() {
 			b.align = cell.align
 		}
 		cell.children = append(cell.children, b)
-	}
-	if len(cell.children) == 0 {
-		cell.children = []*node{{kind: kindText, align: cell.align, runs: []run{{}}}}
 	}
 }
 
@@ -416,29 +420,14 @@ func (c *conv) closeItem() {
 }
 
 func (c *conv) append(n *node) {
-	if c.top().kind == frameItem {
-		item := c.top().item
-		if n.task != nil {
-			item.kind = kindTodo
-			item.done = *n.task
-			item.sequence = ""
-		}
-		// An image is a child block. TextElement has no image, so it does not
-		// occupy the item text; a later text run can still become that text.
-		if n.kind == kindImage && !item.tookText && !item.sealed {
-			item.children = append(item.children, n)
-			return
-		}
-		if !item.tookText && !item.sealed && n.kind == kindText {
-			item.runs = n.runs
-			item.tookText = true
-			return
-		}
-		item.sealed = true
-		item.children = append(item.children, n)
+	// An item's own text renders before all its children. Only the very
+	// first block may supply it, otherwise later text would jump ahead.
+	if item := c.top().item; item != nil && n.kind == kindText && len(item.runs) == 0 && len(item.children) == 0 {
+		item.runs = n.runs
 		return
 	}
-	c.attachTarget().children = append(c.attachTarget().children, n)
+	parent := c.attachTarget()
+	parent.children = append(parent.children, n)
 }
 
 func (c *conv) startInline(k kind, level int) {
@@ -447,9 +436,8 @@ func (c *conv) startInline(k kind, level int) {
 	c.level = level
 	c.pieces = c.pieces[:0]
 	c.styles = c.styles[:0]
-	c.task = nil
 	c.trimLead = false
-	c.inImage = false
+	c.imageDepth = 0
 	c.imageAlt.Reset()
 }
 
@@ -457,9 +445,8 @@ func (c *conv) clearInline() {
 	c.mode = modeNone
 	c.pieces = nil
 	c.styles = nil
-	c.task = nil
 	c.trimLead = false
-	c.inImage = false
+	c.imageDepth = 0
 }
 
 func (c *conv) finishParagraph() {
@@ -467,13 +454,7 @@ func (c *conv) finishParagraph() {
 		return
 	}
 	blocks := c.blocksFromPieces()
-	task := c.task
 	c.clearInline()
-	if len(blocks) == 0 {
-		b := &node{kind: kindText, runs: []run{{}}}
-		b.task = task
-		blocks = []*node{b}
-	}
 	for _, b := range blocks {
 		c.append(b)
 	}
@@ -495,8 +476,7 @@ func (c *conv) blocksFromPieces() []*node {
 			lv = level
 			headingLeft = false
 		}
-		copied := append([]run(nil), runs...)
-		out = append(out, &node{kind: k, level: lv, runs: copied})
+		out = append(out, &node{kind: k, level: lv, runs: runs})
 		runs = nil
 	}
 	for _, p := range c.pieces {
@@ -508,16 +488,10 @@ func (c *conv) blocksFromPieces() []*node {
 		runs = append(runs, *p.run)
 	}
 	flush()
-	if c.task != nil {
-		for _, b := range out {
-			if b.kind == kindText || b.kind == kindHeading {
-				b.task = c.task
-				break
-			}
-		}
-		if len(out) == 0 {
-			out = []*node{{kind: kindText, runs: []run{{}}, task: c.task}}
-		}
+	// Preserve empty leaves. A heading made entirely of images also
+	// needs its level, before the sibling image blocks.
+	if len(out) == 0 || headingLeft {
+		out = slices.Insert(out, 0, &node{kind: c.leafKind, level: level, runs: []run{{}}})
 	}
 	return out
 }
@@ -557,7 +531,7 @@ func (c *conv) inline(e mdflow.Event) {
 	case modeNone:
 		return
 	}
-	if c.inImage {
+	if c.imageDepth > 0 {
 		c.inlineImage(e)
 		return
 	}
@@ -598,15 +572,17 @@ func (c *conv) inline(e mdflow.Event) {
 		if e.Type == mdflow.LeaveEvent {
 			return
 		}
-		c.inImage = true
+		c.imageDepth = 1
 		c.imageDst = e.Dest
 		c.imageAlt.Reset()
 	case token.Custom:
 		switch {
 		case tasklist.IsTaskListMarker(e):
-			if len(c.pieces) == 0 && c.task == nil {
-				checked := tasklist.Checked(e)
-				c.task = &checked
+			// A task belongs to the item even when it has no text runs.
+			if item := c.top().item; item != nil && item.kind != kindTodo && len(c.pieces) == 0 {
+				item.kind = kindTodo
+				item.done = tasklist.Checked(e)
+				item.sequence = ""
 				c.trimLead = true
 				return
 			}
@@ -624,13 +600,21 @@ func (c *conv) inline(e mdflow.Event) {
 }
 
 func (c *conv) inlineImage(e mdflow.Event) {
-	if e.Type == mdflow.LeaveEvent && e.Node == token.Image {
+	// Nested images contribute their alt text to the outer caption.
+	if e.Node == token.Image {
+		if e.Type == mdflow.EnterEvent {
+			c.imageDepth++
+			return
+		}
+		c.imageDepth--
+		if c.imageDepth > 0 {
+			return
+		}
 		c.pieces = append(c.pieces, piece{image: &node{
 			kind: kindImage,
 			dest: c.imageDst,
 			alt:  c.imageAlt.String(),
 		}})
-		c.inImage = false
 		return
 	}
 	switch {
@@ -672,10 +656,19 @@ func (c *conv) addRun(text string, s style) {
 	if text == "" {
 		return
 	}
-	if n := len(c.pieces); n > 0 && c.pieces[n-1].run != nil && c.pieces[n-1].run.style == s {
-		c.pieces[n-1].run.text += text
-		return
+	if n := len(c.pieces); n > 0 {
+		if last := c.pieces[n-1].run; last != nil && last.style == s {
+			// Keep a single event's string as-is. Only contiguous parts of
+			// the same run share the builder, starting on the second part.
+			if c.runText.Len() == 0 {
+				c.runText.WriteString(last.text)
+			}
+			c.runText.WriteString(text)
+			last.text = c.runText.String()
+			return
+		}
 	}
+	c.runText.Reset()
 	c.pieces = append(c.pieces, piece{run: &run{text: text, style: s}})
 }
 
