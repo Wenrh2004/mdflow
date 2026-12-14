@@ -70,9 +70,8 @@ func (softBreakRule) Match(s *InlineState) bool {
 	} else if policy := s.parser.softBreakPolicy; policy == nil || policy(s.src, s.pos, s.pos+1) {
 		s.Emit(token.Inline{Node: token.SoftBreak})
 	} else {
-		s.flush()
-		s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
-		s.hasTextBoundary = true
+		s.Suppress(1)
+		return true
 	}
 	s.pos++
 	return true
@@ -151,6 +150,16 @@ func (linkCloseRule) Match(s *InlineState) bool {
 		return true
 	}
 
+	// A reference label inside a hidden span is opaque even before
+	// resolution. The isolated scan cannot wait for a definition.
+	if s.spanScan != nil {
+		s.failBracket(bracketIndex)
+		if _, after, ok := scanReferenceDefinitionLabel(s.src, s.pos); ok {
+			s.pos = after
+		}
+		return true
+	}
+
 	pending, ok := scanPendingReference(s, bracketIndex)
 	if !ok {
 		s.failBracket(bracketIndex)
@@ -225,6 +234,7 @@ func (s *InlineState) resumePendingReference() bool {
 
 func (s *InlineState) completeBracket(bracketIndex int, dest, title string, after int) {
 	opener := s.brackets[bracketIndex]
+	s.brackets[bracketIndex].closed = true
 	s.bracketTop = opener.prev
 	s.flush()
 	s.work += processEmphasis(s, opener.delimiterBottom)
@@ -242,6 +252,7 @@ func (s *InlineState) completeBracket(bracketIndex int, dest, title string, afte
 }
 
 func (s *InlineState) failBracket(bracketIndex int) {
+	s.brackets[bracketIndex].closed = true
 	s.bracketTop = s.brackets[bracketIndex].prev
 	s.AddByte(']')
 	s.pos++

@@ -71,6 +71,14 @@ func (s *BlockState) closeContainersFrom(idx int) {
 		if c.node == token.ListItem && (c.pending || c.descendant) && c.parentList >= 0 && c.parentList < len(s.stack)-1 {
 			s.stack[c.parentList].separated = true
 		}
+		if c.delimited() {
+			last := len(s.delimitedEnds) - 1
+			if len(s.stack) > 1 && s.stack[len(s.stack)-2].delimited() {
+				s.delimitedEnds[last]--
+			} else {
+				s.delimitedEnds = s.delimitedEnds[:last]
+			}
+		}
 		s.stack[len(s.stack)-1] = container{}
 		s.stack = s.stack[:len(s.stack)-1]
 		ev := token.BlockEvent{Type: token.CloseBlock, Container: c.node, Tag: c.tag, Ordered: c.ordered, Start: c.start}
@@ -204,6 +212,10 @@ func (s *BlockState) closeLeaf() {
 	// neither double-emits nor recurses.
 	lf := s.leaf
 	s.leaf = nil
+	if lf.kind == leafDiscarded {
+		s.releaseLeafSlot(lf.lines)
+		return
+	}
 	if fn := s.rules.finalisers[lf.tag]; fn != nil {
 		lines := lf.lines
 		if tail := s.previewTail; tail != nil {
@@ -324,6 +336,8 @@ func (s *BlockState) cloneTail(held, lines int) *BlockState {
 		out.document = &document
 	}
 	out.stack = append([]container(nil), s.stack...)
+	out.delimitedEnds = append([]int(nil), s.delimitedEnds...)
+	out.discarding = s.discarding
 	if held > 0 {
 		for i := range out.stack {
 			c := &out.stack[i]
@@ -332,7 +346,10 @@ func (s *BlockState) cloneTail(held, lines int) *BlockState {
 	}
 	out.held = append([]token.BlockEvent(nil), s.held[held:]...)
 	if s.leaf != nil {
-		out.leafStore = *s.leaf // scratch is immutable after StartAccumulator
+		out.leafStore = *s.leaf // extension scratch is immutable after StartAccumulator
+		if s.leaf.kind == leafDiscarded {
+			out.leafStore.scratch = s.leaf.scratch.(*BlockState).clone()
+		}
 		out.leafStore.lines = append([]string(nil), s.leaf.lines[lines:]...)
 		out.leaf = &out.leafStore
 	}

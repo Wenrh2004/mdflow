@@ -19,6 +19,15 @@ The `bench` module is not published.
 
 ### Added
 
+- Opt-in `ai` module for model transcripts. `ai.New` composes citations,
+  reasoning containers, GFM, CJK, math and footnotes. `ai.Stream` enables
+  `SealUndefinedReferencesAfter(1)` for incremental answers.
+- `extension/container` supports strip, details and tagged events.
+  `extension/citation` handles numeric and fullwidth citations.
+  Extension authors can use `BlockState.PushDelimitedContainer`,
+  `CloseDelimitedContainer` and `EndsDelimitedContainer` for block markers,
+  and `InlineState.MarkSpan`, `Suppress` and `InlineRules.IsTrigger` for
+  inline markers, omitted bytes and conservative streaming boundaries.
 - Streaming CommonMark parser for Go with a chainable API and no third-party
   dependencies in the core module. Parsing emits a flat
   `Enter` / `Leave` / `Text` / `Code` event stream (the pulldown-cmark model)

@@ -332,6 +332,10 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	return &inlineCursor{state: &cloned}
 }
 
+// IsTrigger reports whether b can start an inline rule. The rule may still
+// decline after inspecting the rest of the input.
+func (p *InlineRules) IsTrigger(b byte) bool { return p.triggers[b] }
+
 // hasTrigger reports whether src must take the slow inline scanner.
 // Ordinary trigger bytes do. A FastPathBypass rule's bytes do not, unless
 // its MightMatch says the leaf might contain a match.
@@ -404,6 +408,7 @@ type InlineState struct {
 	sealLocal       bool
 	hasTextBoundary bool
 	speculative     bool
+	spanScan        *spanScan // only set on an isolated scan of a hidden span
 }
 
 type inlineMemoSlot struct {
@@ -444,6 +449,12 @@ func (s *InlineState) Memo(key token.Tag, init func() InlineMemo) InlineMemo {
 	if key == token.NoTag {
 		panic("mdflow/parser: inline memo key must be a private tag")
 	}
+	return s.memo(key, init)
+}
+
+// NoTag is reserved for the parser's own span stack. The public API above
+// rejects it, so extensions cannot overwrite that state.
+func (s *InlineState) memo(key token.Tag, init func() InlineMemo) InlineMemo {
 	for i := range s.memos {
 		if s.memos[i].key == key {
 			return s.memos[i].value
@@ -466,6 +477,17 @@ func (s *InlineState) resetMemos() {
 
 // Advance moves the scan offset forward by n bytes.
 func (s *InlineState) Advance(n int) { s.pos += n }
+
+// Suppress skips n source bytes without emitting them. Unlike Advance, it
+// keeps adjacent text in separate tokens with disjoint source ranges.
+func (s *InlineState) Suppress(n int) {
+	s.flush()
+	if s.tail != noInlineIndex && s.items[s.tail].tok.Node != textBoundary {
+		s.appendItem(inlineItem{tok: token.Inline{Node: textBoundary}})
+		s.hasTextBoundary = true
+	}
+	s.Advance(n)
+}
 
 // AddWork adds n to this parse's deterministic work count. A rule whose match
 // scans more than a constant number of bytes should report that span, so its
@@ -675,6 +697,7 @@ type bracket struct {
 	prev            int
 	sourceStart     int
 	image           bool
+	closed          bool
 }
 
 type pendingReference struct {
