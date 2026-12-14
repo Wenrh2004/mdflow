@@ -2,6 +2,7 @@ package mdflow
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"iter"
 	"strings"
@@ -59,6 +60,14 @@ func (p *Parser) writeDocumentEvent(w renderer.Writer, ev token.BlockEvent, inli
 }
 
 func (p *Parser) renderDirect(w renderer.Writer, src string) {
+	if ok, _ := p.renderRegions(context.Background(), w, src); ok {
+		return
+	}
+	p.renderMachine(w, src)
+}
+
+// renderMachine feeds every line through the block state machine.
+func (p *Parser) renderMachine(w renderer.Writer, src string) {
 	bp := p.borrow()
 	defer p.release(bp)
 	driver := newBatchDriver(bp, src)

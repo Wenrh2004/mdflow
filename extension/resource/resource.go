@@ -107,7 +107,11 @@ func (referenceRule) Match(s *parser.InlineState) bool {
 // embedRule handles a line that is exactly `![[resource]]`.
 type embedRule struct{}
 
-func (embedRule) Name() string { return "embed" }
+func (embedRule) Name() string       { return "embed" }
+func (embedRule) StartBytes() []byte { return embedStartBytes }
+
+var embedStartBytes = []byte{'!'}
+
 func (embedRule) InterruptsParagraph(in parser.Line) bool {
 	line := in.Text
 	_, _, ok := parseEmbed(line)

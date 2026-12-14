@@ -39,6 +39,7 @@ func (d *blockDriver) ReferenceFingerprint() uint64            { return d.state(
 func (d *blockDriver) Total() int                              { return d.state().total() }
 func (d *blockDriver) Clone() drive.Block                      { return (*blockDriver)(d.state().clone()) }
 func (d *blockDriver) Reset()                                  { d.state().reset(d.rules) }
+func (d *blockDriver) AtDocumentRest() bool                    { return d.state().atDocumentRest() }
 
 func (d *blockDriver) PatchState() drive.PatchState {
 	view := drive.PatchState{Seq: d.seq, Depth: len(d.stack), Held: d.held}

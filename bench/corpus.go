@@ -51,6 +51,23 @@ func ProseDoc(n int) string {
 	return b.String()
 }
 
+// MixedRegionsDoc is ordinary prose punctuated by a list and a blockquote.
+// The plain stretches are the ones a block-region fast path can still emit;
+// the structures have to stay on the line-driven state machine.
+func MixedRegionsDoc(n int) string {
+	var b strings.Builder
+	b.Grow(n * 280)
+	for i := 0; i < n; i++ {
+		s := strconv.Itoa(i)
+		b.WriteString("## Section " + s + "\n\n")
+		b.WriteString("Plain prose before the structure, long enough that the ordinary region dominates the bytes.\n\n")
+		b.WriteString("- first item " + s + "\n- second item\n\n")
+		b.WriteString("> A quoted line about section " + s + ".\n\n")
+		b.WriteString("Plain prose after the quote, still without inline markup.\n\n")
+	}
+	return b.String()
+}
+
 // Sizes used by the size-scaling benchmarks: roughly 2 KB, 20 KB and 200 KB.
 var Sizes = []struct {
 	Name     string
