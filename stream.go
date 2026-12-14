@@ -52,6 +52,11 @@ type Stream struct {
 	provRefs    uint64
 	provEpoch   int // commitEpoch the cache positions are relative to
 	commitEpoch int // bumped by every committed event, so the cache drops when the base shifts
+
+	// ids assigns heading fragments for committed output. Provisional renders
+	// clone it so a preview does not consume ids the durable document has not
+	// issued yet. It stays at the zero value when heading anchors are off.
+	ids Slugger
 }
 
 // provCacheEntry is one emitted event's rendered bytes and the signature they
@@ -268,6 +273,11 @@ func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 		driver.blocks.SetSpeculativeInline(true)
 	}
 	var b strings.Builder
+	var ids *Slugger
+	if s.p.headingIDs {
+		cloned := s.ids.clone()
+		ids = &cloned
+	}
 	idx := 0
 	render := func(ev token.BlockEvent, inlines []token.Inline) bool {
 		if idx >= cacheLimit {
@@ -276,18 +286,23 @@ func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 			if idx < len(s.provCache) {
 				s.provCache = s.provCache[:idx]
 			}
-			s.p.writeDocumentEvent(&b, ev, inlines)
+			s.p.writeBlock(&b, ev, inlines, ids)
 			idx++
 			return true
 		}
 		sig := provSignatureOf(ev)
 		if idx < len(s.provCache) && s.provCache[idx].sig == sig {
+			// The cached bytes already contain this heading's id. Advance the
+			// clone so the next heading still receives the following suffix.
+			if ids != nil && ev.Type == token.LeafBlock && ev.Leaf.Node == token.Heading {
+				ids.ID(headingInlineText(inlines))
+			}
 			b.WriteString(s.provCache[idx].bytes)
 			idx++
 			return true
 		}
 		var one strings.Builder
-		s.p.writeDocumentEvent(&one, ev, inlines)
+		s.p.writeBlock(&one, ev, inlines, ids)
 		bytes := one.String()
 		b.WriteString(bytes)
 		// A mismatch invalidates this position and everything after it: the
@@ -361,7 +376,11 @@ func (s *Stream) BlockCount() int {
 }
 
 func (s *Stream) emit(ev token.BlockEvent, inlines []token.Inline) bool {
-	s.p.writeDocumentEvent(&s.out, ev, inlines)
+	var ids *Slugger
+	if s.p.headingIDs {
+		ids = &s.ids
+	}
+	s.p.writeBlock(&s.out, ev, inlines, ids)
 	if s.patchObserver != nil {
 		s.patchObserver(ev, inlines)
 	}

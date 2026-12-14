@@ -89,6 +89,9 @@ func (n *patchNode) update(op Patch) {
 	if b.Info != "" {
 		a.Info = b.Info
 	}
+	if b.ID != "" {
+		a.ID = b.ID
+	}
 	if b.Language != "" {
 		a.Language = b.Language
 	}
@@ -163,6 +166,9 @@ func patchWrappers(p Patch, tight bool) (open, close string) {
 		return "<p>", "</p>\n"
 	case "heading":
 		level := strconv.Itoa(min(max(a.Level, 1), 6))
+		if a.ID != "" {
+			return "<h" + level + ` id="` + patchEscape.Replace(a.ID) + `">`, "</h" + level + ">\n"
+		}
 		return "<h" + level + ">", "</h" + level + ">\n"
 	case "code_block":
 		if a.Language == "" {

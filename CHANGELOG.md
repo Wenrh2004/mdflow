@@ -54,7 +54,11 @@ The `bench` module is not published.
   patch list (`open`, `append`, `patch`, `close`, `replaceTail`) with stable
   block ids, and `ApplyPatches` folds a batch back into HTML.
 - HTML renderer (`renderer/html`), including XHTML void elements by default
-  and `WithHTML5` for unclosed `<br>`, `<hr>`, and `<img>`. Plain-text
+  and `WithHTML5` for unclosed `<br>`, `<hr>`, and `<img>`. `OverrideLeaf`
+  replaces a built-in leaf block (a code-block highlighter, for example) the
+  way `OverrideNode` replaces an inline. `WithHeadingIDs` writes a
+  de-duplicated `Slugify` fragment on each heading; `Heading.ID` and `TOC`
+  use the same fragments. The default profile does not add ids. Plain-text
   renderer (`renderer/text`) implements the renderer floor and does not host
   custom nodes. `WithSafeLinks` restricts link and image destinations to
   `http`, `https`, `mailto`, `tel`, and relative references, after entity

@@ -100,6 +100,29 @@ type (
 		OverrideNode(node token.Node, fn InlineRenderFunc)
 	}
 
+	// LeafOverrider replaces how a built-in leaf block renders, e.g. to wrap a
+	// code block for syntax highlighting. Register a custom leaf by tag with
+	// [CustomLeafRegistrar]. Overriding [token.CustomLeaf] replaces every
+	// custom leaf at once, because they share one node kind.
+	LeafOverrider interface {
+		OverrideLeaf(node token.Node, fn LeafRenderFunc)
+	}
+
+	// HeadingAnchors is a renderer that can write a fragment id on a heading.
+	// The renderer does not choose or remember ids. A [HeadingID] writer carries
+	// the fragment for the heading being rendered, so de-duplication stays with
+	// the document. A Renderer is shared across concurrent documents and cannot
+	// keep that counter itself.
+	HeadingAnchors interface {
+		HeadingAnchorsEnabled() bool
+	}
+
+	// HeadingID is a [Writer] that carries the fragment for the heading
+	// currently being rendered. An empty string means the heading has no anchor.
+	HeadingID interface {
+		HeadingID() string
+	}
+
 	// VoidElementCloser writes the configured terminator for a void element.
 	// HTML uses it to choose XHTML's ` />` or HTML5's `>` without requiring an
 	// extension that emits a void element to import renderer/html.
@@ -144,6 +167,17 @@ func OverrideNode(r Renderer, node token.Node, fn InlineRenderFunc) bool {
 	ov, ok := r.(NodeOverrider)
 	if ok {
 		ov.OverrideNode(node, fn)
+	}
+	return ok
+}
+
+// OverrideLeaf replaces the rendering of a built-in leaf block, reporting
+// whether r was able to accept it. It mirrors [OverrideNode] for leaves such
+// as [token.CodeBlock] and [token.Heading].
+func OverrideLeaf(r Renderer, node token.Node, fn LeafRenderFunc) bool {
+	ov, ok := r.(LeafOverrider)
+	if ok {
+		ov.OverrideLeaf(node, fn)
 	}
 	return ok
 }

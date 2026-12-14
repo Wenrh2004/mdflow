@@ -2,6 +2,8 @@ package mdflow
 
 import (
 	"iter"
+	"maps"
+	"strconv"
 	"strings"
 
 	"github.com/Wenrh2004/mdflow/iterx"
@@ -176,4 +178,50 @@ func Slugify(s string) string {
 		}
 	}
 	return strings.Trim(b.String(), "-")
+}
+
+// Slugger issues one fragment per heading in a document. It applies [Slugify]
+// and, when that fragment was already issued, appends -1, -2, and so on — the
+// same rule GitHub uses, including when the suffixed form is itself a heading.
+// A fragment [Slugify] reduces to empty becomes "section", so the result is
+// always a usable HTML id.
+//
+// The zero value is ready to use. A Slugger is not safe for concurrent use;
+// keep one per document. [WithHeadingIDs] does that internally, which is what
+// makes heading anchors safe on a shared [Parser].
+type Slugger struct {
+	seen map[string]int
+}
+
+// ID returns the fragment for text and records it. Later calls on the same
+// Slugger will not return it again.
+func (s *Slugger) ID(text string) string {
+	base := Slugify(text)
+	if base == "" {
+		base = "section"
+	}
+	if s.seen == nil {
+		s.seen = make(map[string]int)
+	}
+	slug := base
+	for {
+		if _, taken := s.seen[slug]; !taken {
+			break
+		}
+		s.seen[base]++
+		slug = base + "-" + strconv.Itoa(s.seen[base])
+	}
+	s.seen[slug] = 0
+	return slug
+}
+
+// clone copies the issued fragments so a provisional render can continue the
+// sequence without advancing the committed document.
+func (s *Slugger) clone() Slugger {
+	if s == nil || len(s.seen) == 0 {
+		return Slugger{}
+	}
+	seen := make(map[string]int, len(s.seen))
+	maps.Copy(seen, s.seen)
+	return Slugger{seen: seen}
 }

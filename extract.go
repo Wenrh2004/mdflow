@@ -77,6 +77,7 @@ func collectHeadings(seq iter.Seq[Event]) []Heading {
 		cur  Heading
 		open bool
 		buf  strings.Builder
+		ids  Slugger
 	)
 	for e := range seq {
 		switch {
@@ -85,6 +86,7 @@ func collectHeadings(seq iter.Seq[Event]) []Heading {
 			buf.Reset()
 		case e.Type == LeaveEvent && e.Node == token.Heading && open:
 			cur.Text = buf.String()
+			cur.ID = ids.ID(cur.Text)
 			out = append(out, cur)
 			open = false
 		case open && (e.Type == TextEvent || e.Type == CodeEvent):

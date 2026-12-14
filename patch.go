@@ -63,12 +63,15 @@ type Patch struct {
 // wrappers for custom nodes. A custom leaf without wrappers appends its
 // complete rendered HTML. XHTML controls the thematic break spelling.
 type Attrs struct {
-	Tight      *bool  `json:"tight,omitempty"`
-	Ordered    bool   `json:"ordered,omitempty"`
-	Start      int    `json:"start,omitempty"`
-	Level      int    `json:"level,omitempty"`
-	Info       string `json:"info,omitempty"`
-	Language   string `json:"language,omitempty"`
+	Tight    *bool  `json:"tight,omitempty"`
+	Ordered  bool   `json:"ordered,omitempty"`
+	Start    int    `json:"start,omitempty"`
+	Level    int    `json:"level,omitempty"`
+	Info     string `json:"info,omitempty"`
+	Language string `json:"language,omitempty"`
+	// ID is the heading fragment when heading anchors are enabled. It is not
+	// the block ordinal; that is Patch.ID.
+	ID         string `json:"id,omitempty"`
 	Align      string `json:"align,omitempty"`
 	Header     bool   `json:"header,omitempty"`
 	Newline    bool   `json:"newline,omitempty"`
@@ -120,6 +123,10 @@ type PatchStream struct {
 	stack  []patchFrame
 	leaf   *patchLeaf
 	table  patchPreview
+	// ids mirrors Stream.ids for the patch protocol. ApplyPatches rebuilds
+	// heading tags from attributes, so the fragment has to travel on the open
+	// rather than inside renderer output. Provisional clones it.
+	ids Slugger
 }
 
 type patchFrame struct {
@@ -203,6 +210,9 @@ func (s *PatchStream) consume(ev token.BlockEvent, inlines []token.Inline) {
 		return
 	}
 	node := s.stream.p.patchNode(ev)
+	if s.stream.p.headingIDs && ev.Type == token.LeafBlock && ev.Leaf.Node == token.Heading {
+		node.Attrs.ID = s.ids.ID(headingInlineText(inlines))
+	}
 	bodyBytes := 0
 	if leaf := s.leaf; leaf != nil {
 		bodyBytes = leaf.bodyBytes
