@@ -132,6 +132,12 @@ func TestPatchProtocol(t *testing.T) {
 }
 
 func TestPatchJSON(t *testing.T) {
+	// encoding/json can spell an invalid byte as \ufffd or as a literal
+	// replacement character. Match the active encoder's spelling exactly.
+	replacement, err := json.Marshal("\xff")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		op   mdflow.Patch
 		want string
@@ -143,8 +149,10 @@ func TestPatchJSON(t *testing.T) {
 			`{"op":"open","kind":"heading","attrs":{"level":2,"id":"a\u0026b"},"id":1}`},
 		{mdflow.Patch{Op: mdflow.PatchOpPatch, ID: 3, Attrs: mdflow.Attrs{Tight: new(false)}},
 			`{"op":"patch","attrs":{"tight":false},"id":3}`},
-		{mdflow.Patch{Op: mdflow.PatchOpAppend, HTML: "<&>\n\"\xff\u2028\u2029"},
-			`{"op":"append","html":"\u003c\u0026\u003e\n\"\ufffd\u2028\u2029","id":0}`},
+		{mdflow.Patch{Op: mdflow.PatchOpAppend, HTML: "<&>\n\"\u2028\u2029"},
+			`{"op":"append","html":"\u003c\u0026\u003e\n\"\u2028\u2029","id":0}`},
+		{mdflow.Patch{Op: mdflow.PatchOpAppend, HTML: "\xff"},
+			`{"op":"append","html":` + string(replacement) + `,"id":0}`},
 		{mdflow.Patch{Op: mdflow.PatchOpClose, ID: 3}, `{"op":"close","id":3}`},
 		{mdflow.Patch{Op: mdflow.PatchOpReplaceTail, ID: 9, HTML: "tail"}, `{"op":"replaceTail","html":"tail"}`},
 		{mdflow.Patch{Op: "other", ID: -1, Kind: "custom", Attrs: mdflow.Attrs{Tag: "x"}, HTML: "body"},
