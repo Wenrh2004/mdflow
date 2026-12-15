@@ -1,7 +1,6 @@
 package mdflow
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"iter"
@@ -25,15 +24,49 @@ func (p *Parser) HTML(src string) string {
 }
 
 // Render streams src's HTML straight into w, never building a document-sized
-// intermediate string.
+// intermediate string. It returns the first write error. If w is buffered,
+// the caller remains responsible for flushing it.
 func (p *Parser) Render(w io.Writer, src string) error {
-	if bw, ok := w.(renderer.Writer); ok {
-		p.renderTo(bw, src)
-		return nil
+	return p.RenderContext(context.Background(), w, src)
+}
+
+// Renderers emit individual tags without returning errors. A direct sink
+// has no final Flush at which the parser can otherwise observe a failure.
+type renderSink struct {
+	dst renderer.Writer
+	err error
+}
+
+func (w *renderSink) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
 	}
-	bw := bufio.NewWriter(w)
-	p.renderTo(bw, src)
-	return bw.Flush()
+	n, err := w.dst.Write(p)
+	w.err = writeError(n, len(p), err)
+	return n, w.err
+}
+
+func (w *renderSink) WriteString(s string) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.dst.WriteString(s)
+	w.err = writeError(n, len(s), err)
+	return n, w.err
+}
+
+func (w *renderSink) WriteByte(b byte) error {
+	if w.err == nil {
+		w.err = w.dst.WriteByte(b)
+	}
+	return w.err
+}
+
+func writeError(n, want int, err error) error {
+	if err == nil && n < want {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 // renderTo picks the fast path when no middleware is installed. With an empty

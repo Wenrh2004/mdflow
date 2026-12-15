@@ -2,7 +2,9 @@ package mdflow
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"iter"
 	"strings"
@@ -45,16 +47,34 @@ func (p *Parser) HTMLContext(ctx context.Context, src string) (string, error) {
 	return b.String(), err
 }
 
-// RenderContext is [Parser.Render] with cancellation.
+// RenderContext is [Parser.Render] with cancellation. If writing fails
+// while the context is cancelled, the returned error wraps both errors.
 func (p *Parser) RenderContext(ctx context.Context, w io.Writer, src string) error {
-	if bw, ok := w.(renderer.Writer); ok {
-		return p.renderToContext(ctx, bw, src)
+	switch dst := w.(type) {
+	case *strings.Builder:
+		return p.renderToContext(ctx, dst, src)
+	case *bytes.Buffer:
+		return p.renderToContext(ctx, dst, src)
 	}
-	bw := bufio.NewWriter(w)
-	if err := p.renderToContext(ctx, bw, src); err != nil {
-		return err
+	dst, ok := w.(renderer.Writer)
+	var buffered *bufio.Writer
+	if !ok {
+		buffered = bufio.NewWriter(w)
+		dst = buffered
 	}
-	return bw.Flush()
+	out := renderSink{dst: dst}
+	ctxErr := p.renderToContext(ctx, &out, src)
+	if ctxErr == nil && out.err == nil && buffered != nil {
+		out.err = buffered.Flush()
+		ctxErr = ctx.Err()
+	}
+	if out.err == nil {
+		return ctxErr
+	}
+	if ctxErr != nil {
+		return errors.Join(out.err, ctxErr)
+	}
+	return out.err
 }
 
 // TextContext is [Parser.Text] with cancellation.

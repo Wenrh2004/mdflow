@@ -101,6 +101,8 @@ The `bench` module is not published.
 - Optional `parser.FastPathBypass` allows an inline rule to exclude matches in
   plain prose. Optional `parser.TriggerFinder` lets a rule skip impossible
   starts within mixed markup. GFM autolinks use this to find email candidates.
+- `Render` and `RenderContext` report write errors from direct renderer sinks.
+  Short writes with no error return `io.ErrShortWrite`, including in `NewWriter`.
 - Official GFM 0.29 syntax via `gfm.GFM`: tables (including alignment,
   escaped pipes, and a pipeless continuation row), strikethrough of one or
   two matching tildes (three or more stay literal; output is `<del>`), task
