@@ -153,6 +153,7 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 		memos:         memos,
 		refs:          refs,
 		document:      document,
+		spareSource:   s.spareSource,
 	}
 	if p.finder != nil {
 		s.nextTrigger = -1
@@ -236,7 +237,10 @@ func releaseInlineState(s *InlineState) {
 	s.context = 0
 	s.refs = nil
 	s.document = nil
-	s.positions = nil
+	if pos := s.positions; pos != nil {
+		pos.reset()
+		s.spareSource, s.positions = pos, nil
+	}
 	s.parsedTextStarts = nil
 	s.speculative = false
 	s.waiting = false
@@ -319,6 +323,10 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	}
 	source := c.state
 	cloned := *source
+	cloned.spareSource = nil
+	if source.positions != nil {
+		cloned.positions = source.positions.clone()
+	}
 	cloned.items = append([]inlineItem(nil), source.items...)
 	cloned.delimiters = append([]delimiter(nil), source.delimiters...)
 	cloned.brackets = append([]bracket(nil), source.brackets...)
@@ -404,6 +412,7 @@ type InlineState struct {
 	refs              *referenceResolver
 	document          *documentState
 	positions         *inlineSource
+	spareSource       *inlineSource // cleared scratch between positioned leaves
 	// A text token returned by Parse can start after suppressed source syntax.
 	// Its address identifies that split when a rule passes the slice to EmitAll.
 	parsedTextStarts map[*token.Inline]bool

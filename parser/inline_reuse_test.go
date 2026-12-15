@@ -89,6 +89,48 @@ func TestAcquireInlineStateDropsPooledResidue(t *testing.T) {
 	}
 }
 
+func TestPositionedCursorRelease(t *testing.T) {
+	for _, tc := range []struct{ capacity, retained int }{
+		{maxPooledInlineRanges, maxPooledInlineRanges},
+		{maxPooledInlineRanges + 1, 0},
+	} {
+		p := New().Inline()
+		pos := &inlineSource{items: make([]drive.Range, 0, tc.capacity)}
+		state := &InlineState{spareSource: pos}
+		p.statePool.New = func() any { return state }
+		var ranges []drive.Range
+		_, cursor := p.startPositioned(nil, "*a* [pending]", 0, &referenceResolver{}, nil, &ranges)
+		if cursor == nil || cursor.state.positions != pos || len(pos.items) == 0 {
+			t.Fatal("paused cursor did not reuse the range buffer")
+		}
+		cursor.Release()
+		cursor.Release()
+		if state.positions != nil || state.spareSource != pos || pos.output != nil || len(pos.items) != 0 || len(ranges) != 0 {
+			t.Fatal("abandoned cursor retained or published source positions")
+		}
+		if cap(pos.items) != tc.retained {
+			t.Fatalf("range capacity after release = %d, started with %d, want %d", cap(pos.items), tc.capacity, tc.retained)
+		}
+	}
+}
+
+func TestUnpositionedCursorKeepsScratchPrivate(t *testing.T) {
+	p := New().Inline()
+	spare := &inlineSource{items: make([]drive.Range, 0, 8)}
+	p.statePool.New = func() any { return &InlineState{spareSource: spare} }
+	_, cursor, _ := p.startContext(nil, "[ref]", 0, &referenceResolver{}, nil, false)
+	if cursor == nil {
+		t.Fatal("missing pause at [ref]")
+	}
+	defer cursor.Release()
+	preview := cursor.cloneFor(nil)
+	defer preview.Release()
+	if cursor.state.positions != nil || cursor.state.spareSource != spare ||
+		preview.state.positions != nil || preview.state.spareSource != nil {
+		t.Fatal("ordinary scan activated or shared spare range storage")
+	}
+}
+
 // A rejected trigger amid verbatim text shouldn't force the positioned
 // scanner to buffer the paragraph or record a range for each byte.
 func TestVerbatimTextUsesSourceRange(t *testing.T) {
@@ -96,7 +138,7 @@ func TestVerbatimTextUsesSourceRange(t *testing.T) {
 	p := New().Inline()
 	var ranges []drive.Range
 	s := p.acquireInlineState(src, 0, &referenceResolver{sealed: true}, nil)
-	s.positions = &inlineSource{items: make(map[int]drive.Range), output: &ranges}
+	s.positions = &inlineSource{output: &ranges}
 	if !runPositionedInline(s) {
 		t.Fatal("unexpected reference")
 	}
