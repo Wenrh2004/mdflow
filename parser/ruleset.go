@@ -65,6 +65,14 @@ type InlineRule interface {
 	Match(s *InlineState) bool
 }
 
+// SkippableInlineRule is an optional capability of an [InlineRule].
+// CanSkipForBlocks reports whether omitting this rule when only block data
+// is requested leaves the document and all observable side effects unchanged.
+// A rule that updates document state, for example, must not opt in.
+type SkippableInlineRule interface {
+	CanSkipForBlocks() bool
+}
+
 // FastPathBypass is an optional capability for an inline rule whose trigger
 // bytes occur throughout ordinary prose. Such a byte disables the no-markup
 // fast path only if another rule triggers on it without FastPathBypass.
@@ -152,6 +160,7 @@ type RuleSet struct {
 	leafRules      []LeafRule
 	paragraph      LeafRule // fallback leaf rule, always tried last
 	inline         *InlineRules
+	canSkipInlines bool
 	// continuations let a rule own the lines of a multi-line leaf it opened
 	// (a table's body rows, a math block's contents) before the rule loop runs.
 	continuations []Continuation
@@ -220,6 +229,9 @@ func New() *RuleSet {
 	c.AddInlineRule(autolinkRule{})
 	c.AddInlineRule(emphasisRule{})
 	c.inline.post = []inlinePost{emphasisPost{}}
+	// All built-in inline rules only produce inline tokens. Extensions
+	// must opt in individually before a block consumer can skip them.
+	c.canSkipInlines = true
 
 	return c
 }
@@ -232,6 +244,7 @@ func (c *RuleSet) Clone() *RuleSet {
 		containerRules:      append([]ContainerRule(nil), c.containerRules...),
 		leafRules:           append([]LeafRule(nil), c.leafRules...),
 		paragraph:           c.paragraph,
+		canSkipInlines:      c.canSkipInlines,
 		continuations:       append([]Continuation(nil), c.continuations...),
 		finalisers:          make(map[token.Tag]finalise, len(c.finalisers)),
 		documentClosers:     append([]func(*BlockState){}, c.documentClosers...),
@@ -304,6 +317,10 @@ func (c *RuleSet) PrependInlineRule(r InlineRule) { c.registerInlineRule(r, true
 // does not disable the no-markup fast path; every other rule does, for its
 // own trigger bytes. A byte shared with a non-bypass rule still blocks it.
 func (c *RuleSet) registerInlineRule(r InlineRule, prepend bool) {
+	if c.canSkipInlines {
+		rule, ok := r.(SkippableInlineRule)
+		c.canSkipInlines = ok && rule.CanSkipForBlocks()
+	}
 	triggers := r.Triggers()
 	fixed := triggers
 	// Keep a single moving candidate per scan. Additional finders use

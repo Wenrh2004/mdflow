@@ -92,7 +92,35 @@ func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, er
 // CodeBlocksContext is [Parser.CodeBlocks] with cancellation. Once ctx is
 // done the sequence stops yielding. Read ctx.Err after iteration for the reason.
 func (p *Parser) CodeBlocksContext(ctx context.Context, src string) iter.Seq[CodeBlock] {
-	return codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))
+	// Positioned events wait for enclosing ranges to close. Keep those
+	// cancellation points even when a code leaf is complete earlier.
+	if p.chain != nil || ctx.Done() != nil {
+		return codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))
+	}
+	return func(yield func(CodeBlock) bool) {
+		bp := p.borrow()
+		blocks := bp.(drive.Positionable).WithBlockPositions()
+		if blocks == nil {
+			p.release(bp)
+			codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))(yield)
+			return
+		}
+		defer p.release(bp)
+		// Code blocks are complete leaves. Their parent ranges can still be
+		// open, so avoid buffering the containing list or quote.
+		drivePositioned(ctx, src, blocks, drive.EachSourceLine, func(ev token.BlockEvent, _ []token.Inline) bool {
+			source := blocks.TakeSource(ev)
+			if ev.Type != token.LeafBlock || ev.Leaf.Node != token.CodeBlock {
+				return true
+			}
+			lang, meta := splitInfo(ev.Leaf.Info)
+			block := CodeBlock{Language: lang, Info: ev.Leaf.Info, Meta: meta, Source: Range(source.Range)}
+			if ev.Leaf.Literal {
+				block.Body = ev.Leaf.Content
+			}
+			return ctx.Err() == nil && yield(block)
+		})
+	}
 }
 
 // TablesContext is [Parser.Tables] with cancellation, on the same terms as

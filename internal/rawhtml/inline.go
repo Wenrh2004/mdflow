@@ -15,8 +15,9 @@ type inlineRule struct{}
 
 var inlineMemoTag = token.NewTag("github.com/Wenrh2004/mdflow/internal/rawhtml.raw_html_inline_memo")
 
-func (inlineRule) Name() string     { return "raw_html" }
-func (inlineRule) Triggers() []byte { return []byte{'<'} }
+func (inlineRule) CanSkipForBlocks() bool { return true }
+func (inlineRule) Name() string           { return "raw_html" }
+func (inlineRule) Triggers() []byte       { return []byte{'<'} }
 func (inlineRule) Match(s *parser.InlineState) bool {
 	start := s.Pos()
 	memo := s.Memo(inlineMemoTag, newInlineMemo).(*inlineMemo)

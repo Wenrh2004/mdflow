@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/parser"
+	"github.com/Wenrh2004/mdflow/token"
 )
 
 func TestCodeBlocksLanguageMetaBodyAndUnclosedFence(t *testing.T) {
@@ -323,5 +325,99 @@ func TestChunksCheckCancellationAfterCounter(t *testing.T) {
 	defer cancel()
 	for c := range mdflow.New().ChunksContext(ctx, "one\n\ntwo", 1, func(string) int { cancel(); return 10 }) {
 		t.Errorf("yielded after cancellation: %+v", c)
+	}
+}
+
+type observingInlineRule struct{ calls *int }
+
+func (observingInlineRule) Name() string     { return "observing" }
+func (observingInlineRule) Triggers() []byte { return []byte{'!'} }
+func (r observingInlineRule) Match(*parser.InlineState) bool {
+	*r.calls++
+	return false
+}
+
+func TestCodeBlocksPreservesInlineEffects(t *testing.T) {
+	const src = "hello!\nnext *line*\n\n~~~go\nexample\n~~~\n"
+	for _, hook := range []string{"rule", "flanking", "break"} {
+		rules := parser.New()
+		calls := 0
+		switch hook {
+		case "rule":
+			rules.PrependInlineRule(observingInlineRule{&calls})
+		case "flanking":
+			rules.SetEmphasisFlanking(func(string, int, int, byte) (bool, bool) { calls++; return false, false })
+		case "break":
+			rules.SetSoftBreakPolicy(func(string, int, int) bool { calls++; return true })
+		}
+		p := mdflow.New(mdflow.WithRules(rules.Clone()))
+		got := slices.Collect(p.CodeBlocks(src))
+		if calls == 0 || len(got) != 1 || got[0].Body != "example\n" {
+			t.Fatalf("%s: calls=%d blocks=%+v", hook, calls, got)
+		}
+	}
+}
+
+func TestCodeBlocksPreservesMiddleware(t *testing.T) {
+	const src = "> ~~~go original\r\n> code\r\n> ~~~\r\n"
+	p := mdflow.New().Map(func(e mdflow.Event) mdflow.Event {
+		if e.Node == token.CodeBlock && e.Type == mdflow.EnterEvent {
+			e.Info = "go changed"
+		}
+		if e.Type == mdflow.TextEvent {
+			e.Text = "updated"
+		}
+		return e
+	})
+	got := slices.Collect(p.CodeBlocks(src))
+	if len(got) != 1 || got[0].Body != "updated" || got[0].Meta != "changed" {
+		t.Fatalf("rewritten blocks = %+v", got)
+	}
+}
+
+func TestCodeBlocksNestedSourceAndCancellation(t *testing.T) {
+	const src = "[pending][later]\n\n> - ~~~rust title\r\n>   abc\r\n>   ~~~\r\n\n    second\n\n[later]: /u\n"
+	p := mdflow.New()
+	want := slices.Collect(p.Map(func(e mdflow.Event) mdflow.Event { return e }).CodeBlocks(src))
+	if got := slices.Collect(p.CodeBlocks(src)); len(got) != 2 || !slices.Equal(got, want) || got[0].Body != "abc\n" {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	n := 0
+	for range p.CodeBlocksContext(ctx, src) {
+		n++
+		cancel()
+	}
+	if n != 1 {
+		t.Fatalf("yielded %d blocks", n)
+	}
+	for range p.CodeBlocksContext(ctx, src) {
+		t.Fatal("yielded after cancellation")
+	}
+}
+
+type cancelBlockRule struct{ cancel context.CancelFunc }
+
+func (cancelBlockRule) Name() string { return "cancel-block" }
+func (r cancelBlockRule) Open(_ *parser.BlockState, line parser.Line) bool {
+	if line.Text != "STOP" {
+		return false
+	}
+	r.cancel()
+	return true
+}
+
+func TestCodeBlocksCancellationBeforeContainerClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rules := parser.New()
+	rules.PrependLeafRule(cancelBlockRule{cancel})
+	p := mdflow.New(mdflow.WithRules(rules))
+	for b := range p.CodeBlocksContext(ctx, "> ~~~\n> x\n> ~~~\n> STOP\n") {
+		t.Fatalf("yielded before the quote's final range was known: %+v", b)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("cancellation rule did not run")
 	}
 }

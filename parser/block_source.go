@@ -76,6 +76,7 @@ type blockSource struct {
 	leafStart, leafEnd, bodyAnchor int
 	promotionEnd                   int
 	synthetic                      bool
+	blocksOnly                     bool
 	lines                          []sourceContent
 	bySeq                          map[int]*positionedBlockEvent
 	leafSeq                        []int
@@ -374,7 +375,7 @@ func (p *blockSource) setext(content string, removed int) {
 }
 
 func (p *blockSource) record(seq int, event token.BlockEvent) {
-	if event.Type == token.LeafBlock {
+	if !p.blocksOnly && event.Type == token.LeafBlock {
 		p.leafSeq = append(p.leafSeq, seq)
 	}
 	info := p.next

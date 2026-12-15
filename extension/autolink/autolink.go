@@ -40,8 +40,9 @@ func Syntax(p *parser.RuleSet) { p.AddInlineRule(literalRule{}) }
 
 type literalRule struct{}
 
-func (literalRule) Name() string     { return "gfm-autolink" }
-func (literalRule) Triggers() []byte { return literalTriggers }
+func (literalRule) CanSkipForBlocks() bool { return true }
+func (literalRule) Name() string           { return "gfm-autolink" }
+func (literalRule) Triggers() []byte       { return literalTriggers }
 
 // Only URL prefixes can match without an at-sign.
 func (literalRule) FixedTriggers() []byte { return urlTriggers }

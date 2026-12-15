@@ -25,3 +25,16 @@ func BenchmarkGFMWriter(b *testing.B) {
 		sinkInt(dst.Len())
 	}
 }
+
+func BenchmarkGFMCodeBlocks(b *testing.B) {
+	src := Doc(500)
+	b.SetBytes(int64(len(src)))
+	b.ReportAllocs()
+	for b.Loop() {
+		n := 0
+		for block := range mdflowGFM.CodeBlocks(src) {
+			n += block.Source.Start + len(block.Body)
+		}
+		sinkInt(n)
+	}
+}

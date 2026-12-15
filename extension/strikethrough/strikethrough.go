@@ -41,8 +41,9 @@ func IsStrikethrough(e mdflow.Event) bool {
 // tail of a longer run, stay literal so `~~~not~~~` does not become a strike.
 type strikeRule struct{}
 
-func (strikeRule) Name() string     { return "strikethrough" }
-func (strikeRule) Triggers() []byte { return []byte{'~'} }
+func (strikeRule) CanSkipForBlocks() bool { return true }
+func (strikeRule) Name() string           { return "strikethrough" }
+func (strikeRule) Triggers() []byte       { return []byte{'~'} }
 func (strikeRule) Match(s *parser.InlineState) bool {
 	src, i := s.Src(), s.Pos()
 	// A preceding tilde means this byte is the tail of a run of three or more
