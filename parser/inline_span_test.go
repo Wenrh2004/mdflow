@@ -101,6 +101,23 @@ func TestSuppressedSpanAcrossFallbackLabelsLinear(t *testing.T) {
 	}
 }
 
+func TestSparseSearchSharedWithSpanLookahead(t *testing.T) {
+	r := New()
+	probe := new(sparseProbe)
+	r.AddInlineRule(probe)
+	r.AddInlineRule(spanRule{'{', '}', token.NewTag("parser.span_test.sparse"), true})
+	for _, tc := range []struct{ src, want string }{
+		{"{x}aaa@", "aaA"},
+		{"{xaaa@", "{xaaA"},
+	} {
+		probe.searches = 0
+		got := r.Inline().Parse(tc.src)
+		if len(got) != 1 || got[0].Text != tc.want || probe.searches != 1 {
+			t.Errorf("%q produced %+v with %d searches, want %q with one search", tc.src, got, probe.searches, tc.want)
+		}
+	}
+}
+
 func TestSparseTriggerAcrossSuppressedSpans(t *testing.T) {
 	r := New()
 	r.AddInlineRule(new(sparseProbe))

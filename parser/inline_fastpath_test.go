@@ -103,13 +103,15 @@ func hasText(toks []token.Inline, want string) bool {
 // The dispatch hint must not mask an ordinary rule sharing a byte or
 // change priority when a derived parser registers another rule.
 type sparseProbe struct {
-	calls int
+	calls    int
+	searches int
 }
 
 func (*sparseProbe) Name() string          { return "sparse" }
 func (*sparseProbe) Triggers() []byte      { return []byte("az") }
 func (*sparseProbe) FixedTriggers() []byte { return []byte("z") }
-func (*sparseProbe) NextTrigger(src string, from int) (int, int) {
+func (r *sparseProbe) NextTrigger(src string, from int) (int, int) {
+	r.searches++
 	if n := strings.Index(src[from:], "a@"); n >= 0 {
 		return from + n, n + 2
 	}

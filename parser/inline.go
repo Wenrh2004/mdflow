@@ -163,9 +163,16 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	return s
 }
 
-// literalEnd finds the next place that needs rule dispatch. Only
-// refresh the sparse candidate once the scan has passed it.
+// Keep the fixed-trigger check inlinable for dense markup. A stale candidate
+// must be refreshed before rule dispatch so a hidden span can share the search.
 func (s *InlineState) literalEnd() int {
+	if s.pos <= s.nextTrigger && s.parser.fixedTriggers[s.src[s.pos]] {
+		return s.pos
+	}
+	return s.scanLiteral()
+}
+
+func (s *InlineState) scanLiteral() int {
 	if s.pos > s.nextTrigger {
 		next, work := s.parser.finder.NextTrigger(s.src, s.pos)
 		s.work += work
@@ -592,7 +599,7 @@ func (s *InlineState) flush() {
 	var text string
 	if s.textFrom >= 0 {
 		text = s.src[s.textFrom:s.textEnd]
-	} else {
+	} else if len(s.text) != 0 {
 		text = string(s.text)
 	}
 	if text != "" {
