@@ -67,7 +67,8 @@ The `bench` module is not published.
   completes some open inline spans in the preview only. `NewWriter` is the
   same stream as an `io.WriteCloser`. `PatchStream` emits an incremental HTML
   patch list (`open`, `append`, `patch`, `close`, `replaceTail`) with stable
-  block ids, and `ApplyPatches` folds a batch back into HTML. With text or
+  block ids. `MarshalPatches` encodes the list as one JSON array, and
+  `ApplyPatches` folds a batch back into HTML. With text or
   leaf overrides, patches carry rendered blocks at `Stream` commit boundaries.
   `renderer.HeadingSlugPolicy` lets extensions reserve fragment namespaces
   before the per-document `Slugger` resolves duplicates.

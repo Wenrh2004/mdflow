@@ -85,17 +85,54 @@ type Attrs struct {
 	Suppressed bool   `json:"suppressed,omitempty"`
 }
 
-// MarshalJSON preserves ID 0 on all block operations.
+// Keep the original JSON field order, including the trailing block ID.
+type patchJSON struct {
+	Op    PatchOp `json:"op"`
+	Kind  string  `json:"kind,omitempty"`
+	Attrs *Attrs  `json:"attrs,omitempty"`
+	HTML  string  `json:"html,omitempty"`
+	ID    *int    `json:"id,omitempty"`
+}
+
+// Batches borrow optional fields from the slice. Single operations copy
+// only the fields present so the entire value receiver needn't escape.
+func (p *Patch) jsonFields() (fields patchJSON, hasID, hasAttrs bool) {
+	fields = patchJSON{Op: p.Op, Kind: p.Kind, HTML: p.HTML}
+	return fields, p.Op != PatchOpReplaceTail, p.Attrs != (Attrs{})
+}
+
+// MarshalJSON encodes one operation, preserving ID 0 on all block operations.
 func (p Patch) MarshalJSON() ([]byte, error) {
-	type fields Patch
-	var id *int
-	if p.Op != PatchOpReplaceTail {
-		id = &p.ID
+	fields, hasID, hasAttrs := p.jsonFields()
+	if hasID {
+		fields.ID = new(p.ID)
 	}
-	return json.Marshal(struct {
-		fields
-		ID *int `json:"id,omitempty"`
-	}{fields: fields(p), ID: id})
+	if hasAttrs {
+		fields.Attrs = new(p.Attrs)
+	}
+	return json.Marshal(fields)
+}
+
+// MarshalPatches returns the same JSON as json.Marshal(ops), encoding a
+// [PatchStream] batch in one pass without marshalling each operation separately.
+// A nil slice encodes as null and an empty non-nil slice as [].
+func MarshalPatches(ops []Patch) ([]byte, error) {
+	if ops == nil {
+		return []byte("null"), nil
+	}
+	fields := make([]patchJSON, len(ops))
+	for i := range ops {
+		p := &ops[i]
+		f, hasID, hasAttrs := p.jsonFields()
+		if hasID {
+			f.ID = &p.ID
+		}
+		if hasAttrs {
+			f.Attrs = &p.Attrs
+		}
+		fields[i] = f
+	}
+	return json.Marshal(fields)
 }
 
 // PatchStream is an incremental parse session with stable block IDs. It is

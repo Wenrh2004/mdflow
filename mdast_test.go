@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Wenrh2004/mdflow"
+	"github.com/Wenrh2004/mdflow/token"
 )
 
 // Compare both many short blocks and one long paragraph with soft breaks.
@@ -51,6 +52,59 @@ func readMdast(t *testing.T, src string) mdastNode {
 		t.Fatal(err)
 	}
 	return root
+}
+
+func TestMdastJSONBytes(t *testing.T) {
+	// Pin key order and the distinction between absent, null and empty fields.
+	const imagePos = `"position":{"end":{"column":6,"line":1,"offset":5},"start":{"column":1,"line":1,"offset":0}}`
+	const linkPos = `"position":{"end":{"column":10,"line":1,"offset":9},"start":{"column":1,"line":1,"offset":0}}`
+	const codePos = `"position":{"end":{"column":4,"line":1,"offset":3},"start":{"column":1,"line":1,"offset":0}}`
+	const listPos = `"position":{"end":{"column":3,"line":1,"offset":2},"start":{"column":1,"line":1,"offset":0}}`
+	for _, tc := range []struct{ src, want string }{
+		{"", `{"children":[],"type":"root"}`},
+		{"![]()", `{"children":[{"children":[{"alt":"",` + imagePos + `,"title":null,"type":"image","url":""}],` +
+			imagePos + `,"type":"paragraph"}],` + imagePos + `,"type":"root"}`},
+		{`[](& "<")`, `{"children":[{"children":[{"children":[],` + linkPos + `,"title":"\u003c","type":"link","url":"\u0026"}],` +
+			linkPos + `,"type":"paragraph"}],` + linkPos + `,"type":"root"}`},
+		{"~~~", `{"children":[{"lang":null,"meta":null,` + codePos + `,"type":"code","value":""}],` +
+			codePos + `,"type":"root"}`},
+		{"0.", `{"children":[{"children":[{"children":[],` + listPos + `,"spread":false,"type":"listItem"}],` +
+			`"ordered":true,` + listPos + `,"spread":false,"start":0,"type":"list"}],` + listPos + `,"type":"root"}`},
+	} {
+		got, err := mdflow.Mdast(tc.src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != tc.want {
+			t.Errorf("Mdast(%q)\n got %s\nwant %s", tc.src, got, tc.want)
+		}
+	}
+}
+
+func TestMdastUnknownExtensions(t *testing.T) {
+	tag := token.NewTag("example.com/mdast.unknown")
+	p := mdflow.New().Map(func(e mdflow.Event) mdflow.Event {
+		switch e.Node {
+		case token.Blockquote:
+			e.Node, e.Tag = token.CustomContainer, tag
+		case token.Emph:
+			e.Node, e.Tag = token.Custom, tag
+		}
+		return e
+	})
+	// The paragraph keeps its own range. The merged text ends after "b",
+	// before the closing marker of the transparent inline.
+	const src = "> a*b*"
+	const want = `{"children":[{"children":[{"position":{"end":{"column":6,"line":1,"offset":5},"start":{"column":3,"line":1,"offset":2}},"type":"text","value":"ab"}],` +
+		`"position":{"end":{"column":7,"line":1,"offset":6},"start":{"column":3,"line":1,"offset":2}},"type":"paragraph"}],` +
+		`"position":{"end":{"column":7,"line":1,"offset":6},"start":{"column":1,"line":1,"offset":0}},"type":"root"}`
+	got, err := p.Mdast(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Fatalf("got %s\nwant %s", got, want)
+	}
 }
 
 func TestMdastInlinePositionsIncludeClosingSyntax(t *testing.T) {
