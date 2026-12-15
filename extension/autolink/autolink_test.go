@@ -198,8 +198,7 @@ func TestSlowPathWithoutAtDoesNotAllocateEmailMemo(t *testing.T) {
 	const src = "* plain prose without an address."
 	// sync.Pool drops cached states at random under the race detector, so a
 	// single AllocsPerRun average moves. The minimum over repeated parses is
-	// stable: a pool hit still allocates newAtScanMemo on the regressed path,
-	// and allocates nothing extra once that memo is gone.
+	// stable. Even a pool hit would expose an allocation per email probe.
 	for i := 0; i < 32; i++ {
 		autolinkTokenSink = with.Inline().Parse(src)
 		if len(autolinkTokenSink) == 0 {
@@ -303,6 +302,33 @@ func TestEmailScanStaysLinear(t *testing.T) {
 		}
 		if work > base*scale+128 {
 			t.Fatalf("scale %d: work grew from %d to %d — super-linear scan", scale, base, work)
+		}
+	}
+}
+
+func TestAutolinkCandidateWork(t *testing.T) {
+	rules := parser.New()
+	autolink.Syntax(rules)
+	for _, n := range []int{128, 512, 2048} {
+		for _, tc := range []struct{ input, dest string }{
+			{strings.Repeat("abc ", n) + "a+b@host.co", "mailto:a+b@host.co"},
+			{strings.Repeat("a", n) + "@invalid user@ok.co", "mailto:user@ok.co"},
+			{strings.Repeat("a_", n) + "@end.io", "mailto:" + strings.Repeat("a_", n) + "@end.io"},
+			{strings.Repeat("www.a_", n) + " www.good.org", "http://www.good.org"},
+		} {
+			out, work := rules.Inline().ParseWork(tc.input)
+			var links []string
+			for _, tok := range out {
+				if tok.Node == token.Link && !tok.Close {
+					links = append(links, tok.Dest)
+				}
+			}
+			if len(links) != 1 || links[0] != tc.dest {
+				t.Fatalf("n=%d: unexpected destinations %q", n, links)
+			}
+			if work > 16*len(tc.input) {
+				t.Fatalf("work=%d for %d bytes", work, len(tc.input))
+			}
 		}
 	}
 }

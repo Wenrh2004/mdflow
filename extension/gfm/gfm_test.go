@@ -134,3 +134,61 @@ func TestGFMIncludesAutolinkLiterals(t *testing.T) {
 		}
 	}
 }
+
+func TestSparseAutolinksResumeAfterReference(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(gfm.GFM))
+	pipe := p.Map(func(e mdflow.Event) mdflow.Event { return e })
+	const line = "[x][a b@x.y] c@d.e\n\n"
+	const mail = `<a href="mailto:c@d.e">c@d.e</a>`
+	for _, tc := range []struct {
+		src, html string
+		linked    []string
+	}{
+		{
+			"*a* [ref] www.x.com joe+tag@ex.org FTP://host.test\r\n\r\n[ref]: /ok\r\n",
+			`<em>a</em> <a href="/ok">ref</a> <a href="http://www.x.com">www.x.com</a> <a href="mailto:joe+tag@ex.org">joe+tag@ex.org</a> <a href="FTP://host.test">FTP://host.test</a>`,
+			[]string{"ref", "www.x.com", "joe+tag@ex.org", "FTP://host.test"},
+		},
+		// Resolving the reference jumps over one email candidate.
+		{line + "[a b@x.y]: /ok\n", `<a href="/ok">x</a> ` + mail, []string{"x", "c@d.e"}},
+		{line, "[x][a b@x.y] " + mail, []string{"c@d.e"}},
+		// The first email also starts on a fixed URL trigger.
+		{"w@x.y a@b.c", `<a href="mailto:w@x.y">w@x.y</a> <a href="mailto:a@b.c">a@b.c</a>`, []string{"w@x.y", "a@b.c"}},
+		// An invalid URL can still be the local part of an email.
+		{"www.bad_name.tld@x.io", `<a href="mailto:www.bad_name.tld@x.io">www.bad_name.tld@x.io</a>`, []string{"www.bad_name.tld@x.io"}},
+	} {
+		want := "<p>" + tc.html + "</p>\n"
+		if got := p.HTML(tc.src); got != want {
+			t.Fatalf("batch(%q): %q", tc.src, got)
+		}
+		if got := pipe.HTML(tc.src); got != want {
+			t.Fatalf("identity(%q): %q", tc.src, got)
+		}
+		stream := p.Stream(mdflow.SpeculativeTail())
+		var got string
+		for i := range len(tc.src) {
+			got += stream.Feed(tc.src[i : i+1])
+			preview := stream.Provisional()
+			if again := stream.Provisional(); again != preview {
+				t.Fatalf("preview %q at byte %d: %q then %q", tc.src, i, preview, again)
+			}
+		}
+		got += stream.Finish()
+		if got != want {
+			t.Fatalf("stream(%q): %q", tc.src, got)
+		}
+		var texts []string
+		inLink := false
+		for e := range p.EventsWithPositions(tc.src) {
+			if e.Node == token.Link {
+				inLink = e.Type == mdflow.EnterEvent
+			}
+			if inLink && e.Type == mdflow.TextEvent {
+				texts = append(texts, tc.src[e.Source.Start:e.Source.End])
+			}
+		}
+		if !slices.Equal(texts, tc.linked) {
+			t.Fatalf("link ranges for %q: %q", tc.src, texts)
+		}
+	}
+}

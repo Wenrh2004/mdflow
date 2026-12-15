@@ -29,21 +29,43 @@ func (l sourceLine) offset(i int) int {
 	return l.at(i).Start
 }
 
-// sourceContent maps each retained byte of a line, plus its original ending.
-// The construct start can precede those bytes (e.g. indented code).
+// Most blocks retain one contiguous source interval. Only keep a byte
+// mapping when offsets change (normalisation, indentation, omitted syntax).
 type sourceContent struct {
 	start, anchor int
+	width         int // length of a contiguous interval when bytes is nil
 	bytes         []drive.Range
 	ending        drive.Range
 }
 
+func (c sourceContent) size() int {
+	if c.bytes != nil {
+		return len(c.bytes)
+	}
+	return c.width
+}
+
+func (c sourceContent) at(i int) drive.Range {
+	if c.bytes != nil {
+		return c.bytes[i]
+	}
+	return drive.Range{Start: c.anchor + i, End: c.anchor + i + 1}
+}
+
 func (c sourceContent) slice(start, end int) sourceContent {
-	if start < len(c.bytes) {
-		c.anchor = c.bytes[start].Start
+	if start < 0 || start > end || end > c.size() {
+		panic("mdflow/parser: source slice out of bounds")
+	}
+	if start < c.size() {
+		c.anchor = c.at(start).Start
 	} else {
 		c.anchor = c.ending.Start
 	}
-	c.bytes = c.bytes[start:end]
+	if c.bytes != nil {
+		c.bytes = c.bytes[start:end:end]
+	} else {
+		c.width = end - start
+	}
 	return c
 }
 
@@ -98,6 +120,10 @@ func (p *blockSource) marker(line blockLine) int {
 func (p *blockSource) content(line blockLine, offset, size int) sourceContent {
 	c := sourceContent{start: p.marker(line), ending: drive.Range{Start: p.line.stop, End: p.line.end}}
 	c.anchor = p.line.offset(line.off + max(0, offset-int(line.pad)))
+	if p.line.bytes == nil && offset >= int(line.pad) {
+		c.width = size
+		return c
+	}
 	c.bytes = make([]drive.Range, size)
 	for i := range c.bytes {
 		j := offset + i - int(line.pad)
@@ -196,18 +222,35 @@ func (p *blockSource) reopenLine(line sourceContent) {
 }
 
 func joinSourceContent(lines []sourceContent, literal bool, anchor int) sourceContent {
-	out := sourceContent{anchor: anchor}
 	if len(lines) == 0 {
+		return sourceContent{anchor: anchor}
+	}
+	if len(lines) == 1 && !literal {
+		return lines[0]
+	}
+	out := sourceContent{start: lines[0].start, anchor: lines[0].anchor, ending: lines[len(lines)-1].ending}
+	size, contiguous := 0, true
+	for i, line := range lines {
+		contiguous = contiguous && line.bytes == nil && line.anchor == out.anchor+size
+		size += line.size()
+		if i+1 < len(lines) || literal {
+			// A retained newline can represent CRLF or a synthetic EOF.
+			contiguous = contiguous && line.ending.Start == out.anchor+size && line.ending.End == line.ending.Start+1
+			size++
+		}
+	}
+	if contiguous {
+		out.width = size
 		return out
 	}
-	out.anchor = lines[0].anchor
-	out.start = lines[0].start
+	out.bytes = make([]drive.Range, 0, size)
 	for i, line := range lines {
-		out.bytes = append(out.bytes, line.bytes...)
+		for j := range line.size() {
+			out.bytes = append(out.bytes, line.at(j))
+		}
 		if i+1 < len(lines) || literal {
 			out.bytes = append(out.bytes, line.ending)
 		}
-		out.ending = line.ending
 	}
 	return out
 }
@@ -221,11 +264,11 @@ func (p *blockSource) closedLeaf(leaf token.Leaf, removed, pending int) *positio
 	content := joinSourceContent(lines, leaf.Literal, min(p.bodyAnchor, end))
 	start := p.leafStart
 	if removed > 0 && len(leaf.Content) > 0 {
-		content = content.slice(removed, len(content.bytes))
+		content = content.slice(removed, content.size())
 		start = content.anchor
 	}
-	if leaf.Literal && len(content.bytes) != 0 {
-		end = max(end, content.bytes[len(content.bytes)-1].End)
+	if leaf.Literal && content.size() != 0 {
+		end = max(end, content.at(content.size()-1).End)
 	}
 	p.extendContainer(end)
 	return newPositionedBlockEvent(start, end, content)
@@ -275,9 +318,9 @@ func (s *BlockState) SetAccumulatorRange(first, end int) {
 func (s *BlockState) SetAccumulatorSlice(line, start, end int, omitted []int) {
 	if p := s.positions; p != nil {
 		content := p.lines[line].slice(start, end)
-		span := content.source(drive.Range{End: len(content.bytes)})
+		span := content.source(drive.Range{End: content.size()})
 		if len(omitted) != 0 {
-			content.bytes = withoutSourceBytes(content.bytes, omitted)
+			content.bytes = withoutSourceBytes(content, omitted)
 		}
 		p.next = newPositionedBlockEvent(span.Start, span.End, content)
 	}
@@ -290,7 +333,7 @@ func (s *BlockState) SetAccumulatorParagraph(first int, trimmed []string) {
 		lines := make([]sourceContent, len(trimmed))
 		for i, text := range trimmed {
 			line := p.lines[first+i]
-			end := len(line.bytes)
+			end := line.size()
 			lines[i] = line.slice(end-len(text), end)
 		}
 		content := joinSourceContent(lines, false, p.leafEnd)
@@ -298,10 +341,11 @@ func (s *BlockState) SetAccumulatorParagraph(first int, trimmed []string) {
 	}
 }
 
-func withoutSourceBytes(spans []drive.Range, omitted []int) []drive.Range {
-	out := make([]drive.Range, 0, len(spans)-len(omitted))
+func withoutSourceBytes(c sourceContent, omitted []int) []drive.Range {
+	out := make([]drive.Range, 0, c.size()-len(omitted))
 	start := -1
-	for i, r := range spans {
+	for i := range c.size() {
+		r := c.at(i)
 		if len(omitted) > 0 && i == omitted[0] {
 			if start < 0 {
 				start = r.Start
@@ -339,13 +383,13 @@ func (p *blockSource) record(seq int, event token.BlockEvent) {
 		info = p.finalising
 		if event.Type == token.LeafBlock {
 			content := info.content
-			if event.Leaf.Literal && len(event.Leaf.Content) == len(content.bytes)+1 {
-				content.bytes = append(content.bytes, content.ending)
+			if event.Leaf.Literal && len(event.Leaf.Content) == content.size()+1 {
+				content = joinSourceContent([]sourceContent{content}, true, content.anchor)
 			}
 			start, end := info.source.Start, info.source.End
-			if len(content.bytes) > 0 {
-				start = min(start, content.bytes[0].Start)
-				end = max(end, content.bytes[len(content.bytes)-1].End)
+			if content.size() > 0 {
+				start = min(start, content.at(0).Start)
+				end = max(end, content.at(content.size()-1).End)
 			}
 			p.extendContainer(end)
 			info = newPositionedBlockEvent(start, end, content)
@@ -359,17 +403,17 @@ func (p *blockSource) record(seq int, event token.BlockEvent) {
 
 func (c sourceContent) source(r drive.Range) drive.Range {
 	// Synthetic rule output can have no corresponding content bytes.
-	if r.End > len(c.bytes) {
+	if r.End > c.size() {
 		return drive.Range{Start: c.anchor, End: c.anchor}
 	}
 	if r.Start == r.End {
 		at := c.anchor
-		if r.Start < len(c.bytes) {
-			at = c.bytes[r.Start].Start
-		} else if len(c.bytes) != 0 {
-			at = c.bytes[len(c.bytes)-1].End
+		if r.Start < c.size() {
+			at = c.at(r.Start).Start
+		} else if c.size() != 0 {
+			at = c.at(c.size() - 1).End
 		}
 		return drive.Range{Start: at, End: at}
 	}
-	return drive.Range{Start: c.bytes[r.Start].Start, End: c.bytes[r.End-1].End}
+	return drive.Range{Start: c.at(r.Start).Start, End: c.at(r.End - 1).End}
 }

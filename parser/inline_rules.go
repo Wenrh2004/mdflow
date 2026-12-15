@@ -92,7 +92,7 @@ func (codeSpanRule) Match(s *InlineState) bool {
 		s.Emit(token.Inline{Node: token.CodeSpan, Text: normalizeCodeSpan(src[i+n:])})
 		s.pos = len(src)
 	} else {
-		s.AddText(src[i : i+n]) // unmatched run is literal
+		s.addSource(i, i+n) // unmatched run is literal
 		s.pos += n
 	}
 	return true
@@ -110,7 +110,11 @@ func (linkRule) Match(s *InlineState) bool {
 	if image {
 		// imageRule appended this byte immediately before advancing here. Remove
 		// only that pending marker; earlier prose remains in source order.
-		s.text = s.text[:len(s.text)-1]
+		if s.textFrom >= 0 {
+			s.textEnd--
+		} else {
+			s.text = s.text[:len(s.text)-1]
+		}
 	}
 	s.flush()
 	marker := "["
@@ -132,7 +136,7 @@ func (linkCloseRule) Triggers() []byte { return []byte{']'} }
 func (linkCloseRule) Match(s *InlineState) bool {
 	s.work++
 	if s.bracketTop == noInlineIndex {
-		s.AddByte(']')
+		s.addSource(s.pos, s.pos+1)
 		s.pos++
 		return true
 	}
@@ -254,7 +258,7 @@ func (s *InlineState) completeBracket(bracketIndex int, dest, title string, afte
 func (s *InlineState) failBracket(bracketIndex int) {
 	s.brackets[bracketIndex].closed = true
 	s.bracketTop = s.brackets[bracketIndex].prev
-	s.AddByte(']')
+	s.addSource(s.pos, s.pos+1)
 	s.pos++
 }
 
@@ -269,7 +273,7 @@ func (imageRule) Match(s *InlineState) bool {
 	if s.pos+1 >= len(s.src) || s.src[s.pos+1] != '[' {
 		return false
 	}
-	s.AddByte('!')
+	s.addSource(s.pos, s.pos+1)
 	s.imageBangAt = s.pos + 1
 	s.pos++
 	return true

@@ -100,3 +100,16 @@ func TestSuppressedSpanAcrossFallbackLabelsLinear(t *testing.T) {
 		}
 	}
 }
+
+func TestSparseTriggerAcrossSuppressedSpans(t *testing.T) {
+	r := New()
+	r.AddInlineRule(new(sparseProbe))
+	r.AddInlineRule(spanRule{'{', '}', token.NewTag("parser.span_test.sparse"), true})
+	for _, n := range []int{16, 64, 256} {
+		src := strings.Repeat("{aaa}", n) + "a@"
+		got, work := r.Inline().ParseWork(src)
+		if len(got) != 1 || got[0].Text != "A" || work > 8*len(src) {
+			t.Fatalf("n=%d: tokens=%+v work=%d bytes=%d", n, got, work, len(src))
+		}
+	}
+}

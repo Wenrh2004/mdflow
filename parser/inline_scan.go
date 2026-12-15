@@ -174,8 +174,3 @@ func isEmailDomainLabel(s string) bool {
 	}
 	return true
 }
-
-// bareLinkDestinationCache gives every possible unbracketed destination start
-// its terminal byte (or noInlineIndex when an opening parenthesis is
-// unmatched). It is built lazily at the first inline-link tail, then reused by
-// later failed candidates so nested `](` suffixes cannot be rescanned.

@@ -66,10 +66,9 @@ type InlineRule interface {
 }
 
 // FastPathBypass is an optional capability for an inline rule whose trigger
-// bytes occur throughout ordinary prose. Those bytes still stop the slow
-// scanner, but they do not by themselves disable the no-markup fast path.
-// A byte keeps disabling that path when any other rule triggers on it and
-// does not implement FastPathBypass.
+// bytes occur throughout ordinary prose. Such a byte disables the no-markup
+// fast path only if another rule triggers on it without FastPathBypass.
+// See [TriggerFinder] for skipping bytes within a mixed leaf.
 //
 // MightMatch reports whether src might contain a match. The parser calls it
 // only after the leaf has no ordinary trigger byte. It must not allocate, and
@@ -78,6 +77,21 @@ type InlineRule interface {
 // negatives drop a real match.
 type FastPathBypass interface {
 	MightMatch(src string) bool
+}
+
+// TriggerFinder optionally identifies sparse starts of an [InlineRule].
+// FixedTriggers is the subset of Triggers that always stops the scanner.
+// NextTrigger returns a candidate byte offset at or after from (len(src)
+// if none) and its work for [InlineRules.ParseWork]. It may also report
+// fixed triggers. Together both methods must cover every possible match,
+// suspension and necessary side effect.
+// It must be safe for concurrent use, with linear total work as from
+// advances past successive results. Match still decides whether to consume
+// the input. Shared bytes and scans without this optimisation may call it
+// at any registered trigger.
+type TriggerFinder interface {
+	FixedTriggers() []byte
+	NextTrigger(src string, from int) (pos, work int)
 }
 
 // BlockStart is an optional capability for a block rule. StartBytes returns
@@ -224,7 +238,8 @@ func (c *RuleSet) Clone() *RuleSet {
 		provisionalPrepares: append([]func(*BlockState){}, c.provisionalPrepares...),
 		inline: &InlineRules{
 			post:             append([]inlinePost(nil), c.inline.post...),
-			triggers:         c.inline.triggers,
+			fixedTriggers:    c.inline.fixedTriggers,
+			finder:           c.inline.finder,
 			blocksFastPath:   c.inline.blocksFastPath,
 			bypass:           append([]FastPathBypass(nil), c.inline.bypass...),
 			emphasisFlanking: c.inline.emphasisFlanking,
@@ -289,20 +304,30 @@ func (c *RuleSet) PrependInlineRule(r InlineRule) { c.registerInlineRule(r, true
 // does not disable the no-markup fast path; every other rule does, for its
 // own trigger bytes. A byte shared with a non-bypass rule still blocks it.
 func (c *RuleSet) registerInlineRule(r InlineRule, prepend bool) {
+	triggers := r.Triggers()
+	fixed := triggers
+	// Keep a single moving candidate per scan. Additional finders use
+	// normal dispatch so one rule cannot repeat another's suffix search.
+	if finder, ok := r.(TriggerFinder); ok && c.inline.finder == nil {
+		c.inline.finder = finder
+		fixed = finder.FixedTriggers()
+	}
+	for _, t := range fixed {
+		c.inline.fixedTriggers[t] = true
+	}
 	if probe, ok := r.(FastPathBypass); ok {
 		c.inline.bypass = append(c.inline.bypass, probe)
 	} else {
-		for _, t := range r.Triggers() {
+		for _, t := range triggers {
 			c.inline.blocksFastPath[t] = true
 		}
 	}
-	for _, t := range r.Triggers() {
+	for _, t := range triggers {
 		if prepend {
 			c.inline.rules[t] = append([]InlineRule{r}, c.inline.rules[t]...)
 		} else {
 			c.inline.rules[t] = append(c.inline.rules[t], r)
 		}
-		c.inline.triggers[t] = true
 	}
 }
 

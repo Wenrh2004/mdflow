@@ -1,8 +1,11 @@
 package parser
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/Wenrh2004/mdflow/internal/drive"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -41,8 +44,7 @@ func TestAcquireInlineStateDropsPooledResidue(t *testing.T) {
 		text:             make([]byte, 4, 32),
 		memos:            make([]inlineMemoSlot, 1, 4),
 	}
-	dirty.bareLinkDest.ready = true
-	dirty.bareLinkDest.parenClose = make([]int, 2, 9)
+	dirty.bareLinkEnds = make([]int, 2, 9)
 	dirty.autolink.close = 3
 	dirty.autolink.noClose = true
 	dirty.backticks.frontier = 4
@@ -79,10 +81,116 @@ func TestAcquireInlineStateDropsPooledResidue(t *testing.T) {
 	if cap(got.delimiters) != 6 || cap(got.brackets) != 5 {
 		t.Fatalf("delimiter/bracket cap = %d/%d", cap(got.delimiters), cap(got.brackets))
 	}
-	if got.bareLinkDest.ready || cap(got.bareLinkDest.parenClose) != 9 {
-		t.Fatalf("bare link cache ready=%v cap=%d", got.bareLinkDest.ready, cap(got.bareLinkDest.parenClose))
+	if len(got.bareLinkEnds) != 0 || cap(got.bareLinkEnds) != 9 {
+		t.Fatalf("bare link cache len=%d cap=%d", len(got.bareLinkEnds), cap(got.bareLinkEnds))
 	}
 	if got.backticks.frontier != 0 || got.backticks.byLength == nil || len(got.backticks.byLength) != 0 {
 		t.Fatalf("backtick cache = %+v", got.backticks)
+	}
+}
+
+// A rejected trigger amid verbatim text shouldn't force the positioned
+// scanner to buffer the paragraph or record a range for each byte.
+func TestVerbatimTextUsesSourceRange(t *testing.T) {
+	src := strings.Repeat("word! ", 8192) + "x  \nend"
+	p := New().Inline()
+	var ranges []drive.Range
+	s := p.acquireInlineState(src, 0, &referenceResolver{sealed: true}, nil)
+	s.positions = &inlineSource{items: make(map[int]drive.Range), output: &ranges}
+	if !runPositionedInline(s) {
+		t.Fatal("unexpected reference")
+	}
+	scratch := cap(s.text)
+	out, _ := finishInlineState(s, nil)
+	end := len(src) - len("  \nend")
+	want := []drive.Range{{End: end}, {Start: end, End: end + 3}, {Start: end + 3, End: len(src)}}
+	if len(out) != 3 || out[0].Text != src[:end] || out[1].Node != token.HardBreak || out[2].Text != "end" || !slices.Equal(ranges, want) {
+		t.Fatalf("tokens=%d, ranges=%+v", len(out), ranges)
+	}
+	if scratch != 0 {
+		t.Fatalf("verbatim text allocated %d bytes of scratch space", scratch)
+	}
+}
+
+func TestTransformedTextKeepsSourceRanges(t *testing.T) {
+	p := New().Inline()
+	left, right := strings.Repeat("abc!", 1024), strings.Repeat("文", 1024)
+	for _, tc := range []struct{ encoded, decoded string }{
+		{"&amp;", "&"},
+		{"\\*", "*"},
+		{"&NotEqualTilde;", "≂̸"},
+	} {
+		text := left + tc.encoded + right
+		src := text + "&#32; \nx"
+		var ranges []drive.Range
+		out, cursor := p.startPositioned(nil, src, 0, &referenceResolver{sealed: true}, nil, &ranges)
+		if cursor != nil {
+			cursor.Release()
+			t.Fatal("unexpected reference")
+		}
+		want := []drive.Range{{End: len(text)}, {Start: len(text), End: len(src) - 1}, {Start: len(src) - 1, End: len(src)}}
+		if len(out) != 3 || out[0].Text != left+tc.decoded+right || out[1].Node != token.HardBreak || out[2].Text != "x" || !slices.Equal(ranges, want) {
+			t.Fatalf("%s: got %d tokens and ranges %+v", tc.encoded, len(out), ranges)
+		}
+	}
+}
+
+func TestImageAfterTransformedText(t *testing.T) {
+	const src = "a&amp; ![b](url)"
+	p := New().Inline()
+	var ranges []drive.Range
+	out, cursor := p.startPositioned(nil, src, 0, &referenceResolver{sealed: true}, nil, &ranges)
+	if cursor != nil {
+		cursor.Release()
+		t.Fatal("unexpected reference")
+	}
+	want := []drive.Range{{End: 7}, {Start: 7, End: 9}, {Start: 9, End: 10}, {Start: 10, End: len(src)}}
+	if len(out) != 4 || out[0].Text != "a& " || out[1].Node != token.Image || !slices.Equal(ranges, want) {
+		t.Fatalf("tokens=%+v, ranges=%v", out, ranges)
+	}
+}
+
+// Exercise multiple edits in one Match and a match that advances the
+// cursor without appending or flushing text.
+type positionEdits struct{}
+
+func (positionEdits) Name() string     { return "position-edits" }
+func (positionEdits) Triggers() []byte { return []byte{'~', '\n'} }
+func (positionEdits) Match(s *InlineState) bool {
+	rest := s.Src()[s.Pos():]
+	switch {
+	case strings.HasPrefix(rest, "~  "):
+		s.MarkDelimiter(1, token.NewTag("parser.position-edits"), false)
+		s.AddText("  ")
+		s.Advance(2)
+	case strings.HasPrefix(rest, "\n%"):
+		s.Advance(2)
+	default:
+		return false
+	}
+	return true
+}
+
+func TestPositionedRuleEdits(t *testing.T) {
+	rules := New()
+	rules.PrependInlineRule(positionEdits{})
+	for _, tc := range []struct {
+		src, text string
+		ranges    []drive.Range
+	}{
+		{"~  \nx", "~", []drive.Range{{End: 1}, {Start: 1, End: 4}, {Start: 4, End: 5}}},
+		{"a &amp; ~  \nx", "a & ~", []drive.Range{{End: 9}, {Start: 9, End: 12}, {Start: 12, End: 13}}},
+		{"a\t\n%\n%z", "a\tz", []drive.Range{{End: 7}}},
+		{"a  \n%\n%x  \ny", "a  x", []drive.Range{{End: 8}, {Start: 8, End: 11}, {Start: 11, End: 12}}},
+	} {
+		var ranges []drive.Range
+		out, cursor := rules.Inline().startPositioned(nil, tc.src, 0, &referenceResolver{sealed: true}, nil, &ranges)
+		if cursor != nil {
+			cursor.Release()
+			t.Fatal("unexpected reference")
+		}
+		if len(out) != len(tc.ranges) || out[0].Text != tc.text || !slices.Equal(ranges, tc.ranges) {
+			t.Errorf("%q: got %+v at %+v, want %q at %+v", tc.src, out, ranges, tc.text, tc.ranges)
+		}
 	}
 }

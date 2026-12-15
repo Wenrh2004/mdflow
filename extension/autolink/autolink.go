@@ -15,8 +15,17 @@ import (
 	"github.com/Wenrh2004/mdflow/token"
 )
 
-// atScanTag is a private memo key, never emitted or rendered.
-var atScanTag = token.NewTag("github.com/Wenrh2004/mdflow/extension/autolink.at")
+// A failed domain with an underscore in its last two labels
+// cannot become valid at a later www. prefix in that same run.
+// A prefix consuming the penultimate label leaves fewer than two.
+var invalidDomainTag = token.NewTag("github.com/Wenrh2004/mdflow/extension/autolink.invalid-domain")
+
+type invalidDomain struct{ start, end int }
+
+func (d *invalidDomain) CloneInlineMemo() parser.InlineMemo {
+	cloned := *d
+	return &cloned
+}
 
 // Autolink is the GFM autolink-literal capability.
 var Autolink = extension.Capability{
@@ -29,42 +38,36 @@ var Autolink = extension.Capability{
 // HTML renderer already knows how to write them.
 func Syntax(p *parser.RuleSet) { p.AddInlineRule(literalRule{}) }
 
-// atScanMemo caches the next '@' in the remaining source so a run of
-// local-part characters without a valid email does not rescan the tail from
-// every position.
-type atScanMemo struct {
-	nextAt    int // first '@' at or after from; -1 if unknown
-	from      int // search origin for nextAt
-	noAtFrom  int // smallest offset proven to hold no '@'; -1 when unknown
-	deadAt    int // '@' that cannot complete a valid email; -1 when none
-	deadUntil int // exclusive end of the invalid domain after deadAt
-}
-
-// noAtInLeaf is the shared memo for a leaf that contains no '@'. Inline memos
-// are dropped when a pooled state is acquired, so allocating a fresh memo
-// before knowing the leaf can hold an email costs one object per paragraph.
-// This value is never mutated: noAtFrom == 0 makes every offset a confirmed
-// miss, and CloneInlineMemo returns the same pointer.
-var noAtInLeaf = &atScanMemo{nextAt: -1, from: -1, noAtFrom: 0, deadAt: -1, deadUntil: -1}
-
-func noAtInLeafMemo() parser.InlineMemo { return noAtInLeaf }
-
-func (m *atScanMemo) CloneInlineMemo() parser.InlineMemo {
-	if m == noAtInLeaf {
-		return noAtInLeaf
-	}
-	clone := *m
-	return &clone
-}
-
-func newAtScanMemo() parser.InlineMemo {
-	return &atScanMemo{nextAt: -1, from: -1, noAtFrom: -1, deadAt: -1, deadUntil: -1}
-}
-
 type literalRule struct{}
 
 func (literalRule) Name() string     { return "gfm-autolink" }
 func (literalRule) Triggers() []byte { return literalTriggers }
+
+// Only URL prefixes can match without an at-sign.
+func (literalRule) FixedTriggers() []byte { return urlTriggers }
+
+// Find an email start by stepping back from the next at-sign. Only the
+// first byte of a whole local-part run is eligible. In particular, if
+// from lands inside a previously rejected run, skip that run entirely.
+func (literalRule) NextTrigger(src string, from int) (pos, work int) {
+	for from < len(src) {
+		n := strings.IndexByte(src[from:], '@')
+		if n < 0 {
+			return len(src), work + len(src) - from
+		}
+		at := from + n
+		i := at
+		for i > from && isLocalPartChar(src[i-1]) {
+			i--
+		}
+		work += n + 1 + at - i
+		if i < at && (i == 0 || !isLocalPartChar(src[i-1])) && isAutolinkBoundary(src, i) {
+			return i, work
+		}
+		from = at + 1
+	}
+	return len(src), work
+}
 
 // MightMatch keeps letters, digits, and . _ + - from disabling the no-markup
 // fast path. A real autolink still contains '@', the literal "www.", or "://".
@@ -97,11 +100,11 @@ func matchLiteral(s *parser.InlineState, src string, i int) (text, dest string, 
 		s.AddWork(1)
 		return "", "", 0
 	}
-	if n := wwwLen(src, i); n > 0 {
+	if n := wwwLen(s, src, i); n > 0 {
 		text = src[i : i+n]
 		return text, "http://" + text, n
 	}
-	if n := urlLen(src, i); n > 0 {
+	if n := urlLen(s, src, i); n > 0 {
 		text = src[i : i+n]
 		return text, text, n
 	}
@@ -130,12 +133,12 @@ func isAutolinkBoundary(src string, i int) bool {
 	}
 }
 
-func wwwLen(src string, i int) int {
+func wwwLen(s *parser.InlineState, src string, i int) int {
 	const prefix = "www."
 	if !strings.HasPrefix(src[i:], prefix) {
 		return 0
 	}
-	domainEnd := scanDomain(src, i+len(prefix))
+	domainEnd := scanDomain(s, src, i+len(prefix))
 	if domainEnd == 0 {
 		return 0
 	}
@@ -146,12 +149,12 @@ func wwwLen(src string, i int) int {
 	return end - i
 }
 
-func urlLen(src string, i int) int {
+func urlLen(s *parser.InlineState, src string, i int) int {
 	scheme := schemeLen(src, i)
 	if scheme == 0 {
 		return 0
 	}
-	domainEnd := scanDomain(src, i+scheme)
+	domainEnd := scanDomain(s, src, i+scheme)
 	if domainEnd == 0 {
 		return 0
 	}
@@ -197,7 +200,11 @@ func hasSchemePrefix(s, prefix string) bool {
 // A valid domain is one or more segments of alphanumeric characters,
 // underscores and hyphens, separated by periods, with at least one period
 // and no underscores in the last two segments.
-func scanDomain(src string, i int) int {
+func scanDomain(s *parser.InlineState, src string, i int) int {
+	if prior, ok := s.Memo(invalidDomainTag, nil).(*invalidDomain); ok && prior.start <= i && i < prior.end {
+		s.AddWork(1)
+		return 0
+	}
 	start := i
 	segStart := i
 	nseg := 0
@@ -225,10 +232,13 @@ func scanDomain(src string, i int) int {
 		}
 		break
 	}
+	s.AddWork(i - start)
 	if nseg < 2 || i == start {
 		return 0
 	}
 	if strings.ContainsRune(prev, '_') || strings.ContainsRune(last, '_') {
+		prior := s.Memo(invalidDomainTag, func() parser.InlineMemo { return &invalidDomain{} }).(*invalidDomain)
+		prior.start, prior.end = start, i
 		return 0
 	}
 	return i
@@ -297,86 +307,23 @@ func emailLen(s *parser.InlineState, src string, i int) int {
 	if i >= len(src) || !isLocalPartChar(src[i]) {
 		return 0
 	}
-	memo := atMemo(s, src, i)
-	if memo == nil {
+	// Only the beginning of a maximal local-part run can reach here.
+	// The next run starts past its terminator, so each byte is examined
+	// at most once for the local part even if the address is invalid.
+	at := i + 1
+	for at < len(src) && isLocalPartChar(src[at]) {
+		at++
+	}
+	s.AddWork(at - i)
+	if at == len(src) || src[at] != '@' {
 		return 0
 	}
-	at, ok := nextAt(s, memo, src, i)
-	if !ok {
-		return 0
-	}
-	if memo.deadAt == at && i <= at {
-		s.AddWork(1)
-		return 0
-	}
-	// Local part is [i, at). It must be nonempty and only local-part chars.
-	if at == i {
-		s.AddWork(1)
-		return 0
-	}
-	for j := i; j < at; j++ {
-		if !isLocalPartChar(src[j]) {
-			s.AddWork(at - i)
-			return 0
-		}
-	}
-	s.AddWork(at - i + 1)
 	end, ok := scanEmailDomain(src, at+1)
+	s.AddWork(end - at)
 	if !ok {
-		memo.deadAt = at
-		if end > at+1 {
-			memo.deadUntil = end
-		} else {
-			memo.deadUntil = at + 1
-		}
 		return 0
 	}
 	return end - i
-}
-
-// atMemo returns the leaf's '@' cache. A leaf with no '@' at or after i is
-// recorded with noAtInLeaf and reported as nil, so the cache object is not
-// allocated. The scan that proves the absence is counted once.
-func atMemo(s *parser.InlineState, src string, i int) *atScanMemo {
-	raw := s.Memo(atScanTag, nil)
-	if raw == noAtInLeaf {
-		s.AddWork(1)
-		return nil
-	}
-	if raw != nil {
-		return raw.(*atScanMemo)
-	}
-	if strings.IndexByte(src[i:], '@') < 0 {
-		s.AddWork(len(src) - i)
-		s.Memo(atScanTag, noAtInLeafMemo)
-		return nil
-	}
-	return s.Memo(atScanTag, newAtScanMemo).(*atScanMemo)
-}
-
-func nextAt(s *parser.InlineState, memo *atScanMemo, src string, from int) (int, bool) {
-	if memo == noAtInLeaf {
-		s.AddWork(1)
-		return 0, false
-	}
-	if memo.noAtFrom >= 0 && from >= memo.noAtFrom {
-		s.AddWork(1)
-		return 0, false
-	}
-	if memo.nextAt >= from && memo.from >= 0 && memo.from <= from {
-		return memo.nextAt, true
-	}
-	rel := strings.IndexByte(src[from:], '@')
-	if rel < 0 {
-		s.AddWork(len(src) - from)
-		memo.noAtFrom = from
-		memo.nextAt = -1
-		return 0, false
-	}
-	s.AddWork(rel + 1)
-	memo.from = from
-	memo.nextAt = from + rel
-	return memo.nextAt, true
 }
 
 // scanEmailDomain parses the domain of an extended email autolink starting at
@@ -435,32 +382,7 @@ func isLocalPartChar(c byte) bool {
 	return isAlnum(c) || c == '.' || c == '-' || c == '_' || c == '+'
 }
 
-var literalTriggers = func() []byte {
-	var out []byte
-	seen := [256]bool{}
-	add := func(c byte) {
-		if !seen[c] {
-			seen[c] = true
-			out = append(out, c)
-		}
-	}
-	add('w')
-	add('h')
-	add('H')
-	add('f')
-	add('F')
-	for c := byte('0'); c <= '9'; c++ {
-		add(c)
-	}
-	for c := byte('A'); c <= 'Z'; c++ {
-		add(c)
-	}
-	for c := byte('a'); c <= 'z'; c++ {
-		add(c)
-	}
-	add('.')
-	add('_')
-	add('+')
-	add('-')
-	return out
-}()
+var (
+	urlTriggers     = []byte("whHfF")
+	literalTriggers = []byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-")
+)

@@ -1,84 +1,5 @@
 package parser
 
-type bareLinkDestinationCache struct {
-	ready      bool
-	parenClose []int
-	end        []int
-	stack      []int
-}
-
-func (c *bareLinkDestinationCache) prepare(src string, work *int, speculative bool) {
-	if c.ready {
-		return
-	}
-	n := len(src)
-	if cap(c.parenClose) < n {
-		c.parenClose = make([]int, n)
-	} else {
-		c.parenClose = c.parenClose[:n]
-	}
-	if cap(c.end) < n+1 {
-		c.end = make([]int, n+1)
-	} else {
-		c.end = c.end[:n+1]
-	}
-	for i := range c.parenClose {
-		c.parenClose[i] = noInlineIndex
-	}
-
-	c.stack = c.stack[:0]
-	for i := 0; i < n; i++ {
-		*work++
-		ch := src[i]
-		if ch == '\\' && i+1 < n && isASCIIPunct(src[i+1]) {
-			i++
-			*work++
-			continue
-		}
-		if ch <= 0x20 || ch == 0x7f {
-			c.stack = c.stack[:0]
-			continue
-		}
-		switch ch {
-		case '(':
-			c.stack = append(c.stack, i)
-		case ')':
-			if len(c.stack) == 0 {
-				continue
-			}
-			last := len(c.stack) - 1
-			c.parenClose[c.stack[last]] = i
-			c.stack = c.stack[:last]
-		}
-	}
-
-	c.end[n] = n
-	for i := n - 1; i >= 0; i-- {
-		*work++
-		ch := src[i]
-		switch {
-		case ch == '\\' && i+1 < n && isASCIIPunct(src[i+1]):
-			c.end[i] = c.end[i+2]
-		case ch <= 0x20 || ch == 0x7f || ch == ')':
-			c.end[i] = i
-		case ch == '(':
-			close := c.parenClose[i]
-			if close == noInlineIndex {
-				c.end[i] = noInlineIndex
-				if speculative && c.end[i+1] == n {
-					// The destination ends mid-parenthesis, with no invalid bytes.
-					c.end[i] = n
-				}
-			} else {
-				c.end[i] = c.end[close+1]
-			}
-		default:
-			c.end[i] = c.end[i+1]
-		}
-	}
-	c.ready = true
-}
-
 // scanInlineLinkTail parses the `(destination "title")` following a closed
 // link-text bracket. It never scans link text itself: the bracket stack has
 // already consumed that prefix once.
@@ -178,13 +99,89 @@ func scanInlineLinkDestination(s *InlineState, start int) (string, int, bool) {
 		return "", 0, false
 	}
 
-	s.bareLinkDest.prepare(src, work, s.Speculative())
-	pos := s.bareLinkDest.end[start]
-	*work++
+	pos := s.bareLinkEnd(start)
 	if pos == noInlineIndex {
 		return "", 0, false
 	}
 	return src[start:pos], pos, true
+}
+
+// bareLinkEnd scans a destination directly until another ]( could start
+// a second attempt inside it. Only overlapping attempts need an index.
+func (s *InlineState) bareLinkEnd(start int) int {
+	if len(s.bareLinkEnds) != 0 {
+		s.work++
+		return s.bareLinkEnds[start]
+	}
+	src := s.src
+	depth := 0
+	for i := start; i < len(src); i++ {
+		s.work++
+		c := src[i]
+		switch {
+		case c == '\\' && i+1 < len(src) && isASCIIPunct(src[i+1]):
+			i++
+			s.work++
+		case c == '(':
+			if i > start && src[i-1] == ']' {
+				s.indexBareLinkEnds()
+				return s.bareLinkEnds[start]
+			}
+			depth++
+		case c == ')':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		case c <= 0x20 || c == 0x7f:
+			if depth != 0 {
+				return noInlineIndex
+			}
+			return i
+		}
+	}
+	if depth != 0 && !s.Speculative() {
+		return noInlineIndex
+	}
+	return len(src)
+}
+
+// Each suffix ends at a separator, an unmatched ')' or EOF. At an opening
+// parenthesis the next suffix already tells us where its closer is. Skip
+// that pair in one step, without a separate bracket stack or pair table.
+func (s *InlineState) indexBareLinkEnds() {
+	src := s.src
+	n := len(src)
+	end := s.bareLinkEnds
+	if cap(end) < n+1 {
+		end = make([]int, n+1)
+	} else {
+		end = end[:n+1]
+	}
+	end[n] = n
+	for i := n - 1; i >= 0; i-- {
+		c := src[i]
+		switch {
+		case c == '\\' && i+1 < n && isASCIIPunct(src[i+1]):
+			end[i] = end[i+2]
+		case c <= 0x20 || c == 0x7f || c == ')':
+			end[i] = i
+		case c == '(':
+			close := end[i+1]
+			switch {
+			case close >= 0 && close < n && src[close] == ')':
+				end[i] = end[close+1]
+			case close == n && s.Speculative():
+				end[i] = n
+			default:
+				end[i] = noInlineIndex
+			}
+		default:
+			end[i] = end[i+1]
+		}
+	}
+	s.bareLinkEnds = end
+	s.work += n
 }
 
 func isLinkTitleOpener(c byte) bool { return c == '"' || c == '\'' || c == '(' }

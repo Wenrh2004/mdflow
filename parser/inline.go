@@ -23,15 +23,14 @@ import (
 //
 // statePool recycles InlineState (including its scratch arrays), so a document
 // with hundreds of leaf blocks shares a handful of buffers instead of
-// allocating per block. triggers is the bitmap of bytes that can start an
-// inline construct; the scanner stops on them. blocksFastPath is the subset
-// that disables the no-markup fast path. A [FastPathBypass] rule does not set
-// those bits; a byte shared with any other rule still does. bypass holds the
-// probes used when no blocksFastPath byte is present.
+// allocating per block. fixedTriggers stops the scanner unconditionally.
+// A [TriggerFinder] supplies the remaining candidate offsets on demand.
+// blocksFastPath and bypass decide whether the entire leaf can skip parsing.
 type InlineRules struct {
 	rules            [256][]InlineRule // dense: indexed per input byte on the hot loop
 	post             []inlinePost
-	triggers         [256]bool
+	fixedTriggers    [256]bool
+	finder           TriggerFinder
 	blocksFastPath   [256]bool
 	bypass           []FastPathBypass
 	emphasisFlanking EmphasisFlanking
@@ -54,16 +53,14 @@ func (p *InlineRules) ParseContext(src string, context token.InlineContext) []to
 }
 
 // parse is Parse with a deterministic work count for delimiter and bracket
-// processing. The count is private: it is a complexity-test seam, not API.
+// processing. The public entry point is [InlineRules.ParseWork].
 func (p *InlineRules) parse(src string) ([]token.Inline, int) {
 	return p.parseContext(src, 0)
 }
 
 // ParseWork parses src and returns its inline tokens together with a
-// deterministic work count: the number of delimiter- and bracket-processing
-// steps the single-pass scan took. The count is machine-independent — it is a
-// complexity-regression seam, not a performance measurement. It lets a rule in
-// another module hold its own scanner to the standard the built-ins meet:
+// deterministic work count for delimiters, brackets and rule scans. A rule
+// in another module can check complexity independently of machine speed:
 // feed a growing pathological input through a rule-enabled InlineRules and
 // assert the count stays linear in input size. References are treated as
 // sealed, so an undefined label resolves to literal text rather than pausing.
@@ -132,12 +129,12 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	brackets := s.brackets[:0]
 	text := s.text[:0]
 	memos := s.memos[:0]
-	bare := s.bareLinkDest
-	bare.ready = false
+	bareLinkEnds := s.bareLinkEnds[:0]
 	backticks := s.backticks
 	*s = InlineState{
 		src:           src,
 		parser:        p,
+		nextTrigger:   len(src),
 		items:         items,
 		head:          noInlineIndex,
 		tail:          noInlineIndex,
@@ -148,7 +145,7 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 		bracketTop:    noInlineIndex,
 		inactiveLinks: noInlineIndex,
 		imageBangAt:   noInlineIndex,
-		bareLinkDest:  bare,
+		bareLinkEnds:  bareLinkEnds,
 		backticks:     backticks,
 		text:          text,
 		textFrom:      -1,
@@ -157,24 +154,37 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 		refs:          refs,
 		document:      document,
 	}
+	if p.finder != nil {
+		s.nextTrigger = -1
+	}
 	s.autolink.reset()
 	s.backticks.reset()
 	return s
+}
+
+// literalEnd finds the next place that needs rule dispatch. Only
+// refresh the sparse candidate once the scan has passed it.
+func (s *InlineState) literalEnd() int {
+	if s.pos > s.nextTrigger {
+		next, work := s.parser.finder.NextTrigger(s.src, s.pos)
+		s.work += work
+		s.nextTrigger = max(s.pos, min(next, len(s.src)))
+	}
+	fixed := &s.parser.fixedTriggers
+	end := s.pos
+	for end < s.nextTrigger && !fixed[s.src[end]] {
+		end++
+	}
+	return end
 }
 
 func runInlineState(s *InlineState) bool {
 	if s.waiting && !s.resumePending() {
 		return false
 	}
-	rules, triggers := &s.parser.rules, &s.parser.triggers
+	rules := &s.parser.rules
 	for s.pos < len(s.src) {
-		// Bytes no rule is registered for are literal text. Copy the whole run
-		// at once instead of consulting the rule table byte by byte.
-		if !triggers[s.src[s.pos]] {
-			end := s.pos + 1
-			for end < len(s.src) && !triggers[s.src[end]] {
-				end++
-			}
+		if end := s.literalEnd(); end > s.pos {
 			s.addSource(s.pos, end)
 			s.pos = end
 			continue
@@ -314,9 +324,8 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	cloned.brackets = append([]bracket(nil), source.brackets...)
 	cloned.text = append([]byte(nil), source.text...)
 	cloned.parsedTextStarts = maps.Clone(source.parsedTextStarts)
-	cloned.bareLinkDest.parenClose = append([]int(nil), source.bareLinkDest.parenClose...)
-	cloned.bareLinkDest.end = append([]int(nil), source.bareLinkDest.end...)
-	cloned.bareLinkDest.stack = append([]int(nil), source.bareLinkDest.stack...)
+	// Rebuild the lexical index only if the remaining input has overlapping links.
+	cloned.bareLinkEnds = nil
 	cloned.backticks = source.backticks.clone()
 	cloned.memos = append([]inlineMemoSlot(nil), source.memos...)
 	for i := range cloned.memos {
@@ -334,7 +343,7 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 
 // IsTrigger reports whether b can start an inline rule. The rule may still
 // decline after inspecting the rest of the input.
-func (p *InlineRules) IsTrigger(b byte) bool { return p.triggers[b] }
+func (p *InlineRules) IsTrigger(b byte) bool { return len(p.rules[b]) != 0 }
 
 // hasTrigger reports whether src must take the slow inline scanner.
 // Ordinary trigger bytes do. A FastPathBypass rule's bytes do not, unless
@@ -370,6 +379,7 @@ type InlineState struct {
 	src           string
 	pos           int
 	parser        *InlineRules
+	nextTrigger   int          // next sparse start, retained while awaiting a reference
 	items         []inlineItem // append-only arena addressed by stable integer indices
 	head          int
 	tail          int
@@ -380,17 +390,15 @@ type InlineState struct {
 	bracketTop    int
 	inactiveLinks int
 	imageBangAt   int
-	bareLinkDest  bareLinkDestinationCache
+	bareLinkEnds  []int
 	autolink      autolinkScanCache
 	backticks     backtickScanCache
 	imageDepth    int
 	work          int
-	text          []byte // text accumulator, reused across leaves via statePool
-	// textFrom and textEnd record that text is exactly src[textFrom:textEnd] —
-	// the usual case, prose copied through unchanged — so flush can hand out a
-	// substring of src instead of allocating a copy. textFrom < 0 means text was
-	// built from something else (an escape, a decoded entity, a rule's output).
+	// Pending text is either one borrowed source span or an owned buffer.
+	// A negative textFrom selects the buffer for transformed or disjoint text.
 	textFrom, textEnd int
+	text              []byte
 	context           token.InlineContext
 	memos             []inlineMemoSlot
 	refs              *referenceResolver
@@ -498,28 +506,33 @@ func (s *InlineState) AddWork(n int) { s.work += n }
 
 // AddText folds literal text into the pending text token.
 func (s *InlineState) AddText(t string) {
-	s.textFrom = -1
+	s.materializeText()
 	s.text = append(s.text, t...)
 }
 
 // AddByte folds one literal byte into the pending text token.
 func (s *InlineState) AddByte(b byte) {
-	s.textFrom = -1
+	s.materializeText()
 	s.text = append(s.text, b)
 }
 
-// addSource folds src[from:to] into the pending text, remembering while the
-// pending text is still one contiguous run of the source.
+func (s *InlineState) materializeText() {
+	if s.textFrom < 0 {
+		return
+	}
+	s.text = append(s.text, s.src[s.textFrom:s.textEnd]...)
+	s.textFrom = -1
+}
+
 func (s *InlineState) addSource(from, to int) {
 	switch {
-	case len(s.text) == 0:
-		s.textFrom, s.textEnd = from, to
-	case s.textFrom >= 0 && s.textEnd == from && s.textFrom+len(s.text) == from:
+	case s.textFrom >= 0 && s.textEnd == from:
 		s.textEnd = to
+	case s.textFrom < 0 && len(s.text) == 0:
+		s.textFrom, s.textEnd = from, to
 	default:
-		s.textFrom = -1
+		s.AddText(s.src[from:to])
 	}
-	s.text = append(s.text, s.src[from:to]...)
 }
 
 // Emit settles the pending text, then appends one finished token.
@@ -567,41 +580,44 @@ func (s *InlineState) Parse(sub string) []token.Inline {
 }
 
 func (s *InlineState) flush() {
-	if len(s.text) > 0 {
-		text := ""
-		if s.textFrom >= 0 {
-			// The pending text is a prefix of one source run (trailing
-			// whitespace may have been trimmed off its end): alias it.
-			text = s.src[s.textFrom : s.textFrom+len(s.text)]
-		} else {
-			text = string(s.text)
-		}
+	var text string
+	if s.textFrom >= 0 {
+		text = s.src[s.textFrom:s.textEnd]
+	} else {
+		text = string(s.text)
+	}
+	if text != "" {
 		s.appendItem(inlineItem{tok: token.Inline{Node: token.Text, Text: text}})
 	}
 	if p := s.positions; p != nil {
-		p.flush(s, len(s.items)-1)
+		p.flush(s, len(s.items)-1, len(text))
 	}
 	s.text = s.text[:0]
 	s.textFrom = -1
 }
 
-// trimTrailingWhitespace removes source whitespace that is insignificant at a
-// paragraph boundary. It returns the number of consecutive ASCII spaces at the
-// very end, which is what distinguishes a hard break from a soft one before a
-// line ending. Tabs are trimmed but never count toward the two-space spelling.
+// Tabs are trimmed but never count toward the two-space hard break.
 func (s *InlineState) trimTrailingWhitespace() int {
-	spaces := 0
-	for i := len(s.text) - 1; i >= 0 && s.text[i] == ' '; i-- {
-		spaces++
+	if s.textFrom >= 0 {
+		n, spaces := trimInlineSpace(s.src[s.textFrom:s.textEnd])
+		s.textEnd = s.textFrom + n
+		return spaces
 	}
-	for len(s.text) > 0 {
-		last := s.text[len(s.text)-1]
-		if last != ' ' && last != '\t' {
-			break
-		}
-		s.text = s.text[:len(s.text)-1]
-	}
+	n, spaces := trimInlineSpace(s.text)
+	s.text = s.text[:n]
 	return spaces
+}
+
+func trimInlineSpace[T string | []byte](text T) (end, spaces int) {
+	end = len(text)
+	for end > 0 && text[end-1] == ' ' {
+		end--
+	}
+	spaces = len(text) - end
+	for end > 0 && (text[end-1] == ' ' || text[end-1] == '\t') {
+		end--
+	}
+	return end, spaces
 }
 
 // addDelimiter records a pending emphasis run for the pairing pass.
@@ -636,7 +652,7 @@ func (s *InlineState) MarkDelimiter(n int, tag token.Tag, speculativeClose bool)
 		canOpen, canClose = scanEmphasisFlanking(s.src, s.pos, n, ch, s.parser.emphasisPolicy)
 	}
 	if !canOpen && !canClose {
-		s.AddText(s.src[s.pos : s.pos+n])
+		s.addSource(s.pos, s.pos+n)
 		s.pos += n
 		return
 	}
