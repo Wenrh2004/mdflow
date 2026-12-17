@@ -3,6 +3,7 @@ package mdflow
 import (
 	"strings"
 
+	"github.com/Wenrh2004/mdflow/renderer"
 	"github.com/Wenrh2004/mdflow/token"
 )
 
@@ -175,10 +176,16 @@ func (p *Parser) Stream(opts ...StreamOption) *Stream {
 // A chunk may end mid-line, mid-word or mid-fence; the split points do not
 // affect the result.
 func (s *Stream) Feed(chunk string) string {
+	s.feed(chunk, s.emit)
+	return s.takeOutput()
+}
+
+// Only the string-returning API transfers ownership of the delta to callers.
+// Writer can reuse its own bytes as soon as the destination consumes them.
+func (s *Stream) feed(chunk string, emit documentEmitter) {
 	if s.closed || chunk == "" {
-		return ""
+		return
 	}
-	s.out.Reset()
 	if s.afterCR {
 		if chunk[0] == '\n' {
 			chunk = chunk[1:]
@@ -200,7 +207,7 @@ func (s *Stream) Feed(chunk string) string {
 			line = s.pending.String()
 			s.pending.Reset()
 		}
-		s.driver.FeedLine(line, s.emit)
+		s.driver.FeedLine(line, emit)
 
 		ending := chunk[i]
 		chunk = chunk[i+1:]
@@ -213,6 +220,9 @@ func (s *Stream) Feed(chunk string) string {
 			s.afterCR = true
 		}
 	}
+}
+
+func (s *Stream) takeOutput() string {
 	result := s.out.String()
 	s.out.Reset()
 	return result
@@ -331,30 +341,31 @@ func (s *Stream) renderProvisional(cacheLimit int) (string, uint64) {
 // returns the last of the output rather than an error. [Parser.NewWriter] is
 // the io.WriteCloser spelling of a Stream.
 func (s *Stream) Finish() string {
+	s.finish(s.emit)
+	return s.takeOutput()
+}
+
+func (s *Stream) finish(emit documentEmitter) {
 	if s.closed {
-		return ""
+		return
 	}
-	s.out.Reset()
 	if p := s.pending.String(); p != "" {
 		s.pending.Reset()
-		s.driver.FeedLine(p, s.emit)
+		s.driver.FeedLine(p, emit)
 	}
-	s.driver.Close(s.emit)
+	s.driver.Close(emit)
 	s.blocks = s.driver.blocks.Total()
 	s.driver.Release()
 	s.p.release(s.driver.blocks)
 	s.driver = nil
 	s.closed = true
 	s.afterCR = false
-	result := s.out.String()
 	s.pending.Reset()
-	s.out.Reset()
 	s.provCache = nil
 	s.provRefs = 0
 	s.provEpoch = 0
 	s.commitEpoch = 0
 	s.ids = Slugger{}
-	return result
 }
 
 // Blocked reports whether the committed stream is currently withholding output
@@ -376,13 +387,18 @@ func (s *Stream) BlockCount() int {
 	return s.driver.blocks.Total()
 }
 
-func (s *Stream) emit(ev token.BlockEvent, inlines []token.Inline) bool {
+func (s *Stream) commit(dst renderer.Writer, ev token.BlockEvent, inlines []token.Inline) {
 	var ids *Slugger
 	if s.p.headingIDs {
 		ids = &s.ids
 	}
+	s.p.writeBlock(dst, ev, inlines, ids)
+	s.commitEpoch++ // Provisional must not reuse events from the old prefix.
+}
+
+func (s *Stream) emit(ev token.BlockEvent, inlines []token.Inline) bool {
 	start := s.out.Len()
-	s.p.writeBlock(&s.out, ev, inlines, ids)
+	s.commit(&s.out, ev, inlines)
 	if ps := s.patches; ps != nil {
 		if ps.rendered {
 			ps.consumeRendered(ev, s.out.String()[start:])
@@ -390,6 +406,5 @@ func (s *Stream) emit(ev token.BlockEvent, inlines []token.Inline) bool {
 			ps.consume(ev, inlines)
 		}
 	}
-	s.commitEpoch++ // the committed base moved; Provisional's cache must not span it
 	return true
 }

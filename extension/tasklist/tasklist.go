@@ -39,8 +39,9 @@ func Checked(e mdflow.Event) bool {
 
 type markerRule struct{}
 
-func (markerRule) Name() string     { return "task_list_marker" }
-func (markerRule) Triggers() []byte { return []byte{'['} }
+func (markerRule) CanSkipForBlocks() bool { return true }
+func (markerRule) Name() string           { return "task_list_marker" }
+func (markerRule) Triggers() []byte       { return []byte{'['} }
 func (markerRule) Match(s *parser.InlineState) bool {
 	i, src := s.Pos(), s.Src()
 	if i != 0 || s.Context()&token.InlineContextListItemHead == 0 || len(src) < 4 {

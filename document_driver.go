@@ -67,6 +67,9 @@ func (d *documentDriver) FeedLine(line string, emit documentEmitter) bool {
 		return false
 	}
 	events := d.blocks.FeedLine(line)
+	if !d.hasSuffix() && len(events) == 0 {
+		return true
+	}
 	var keepGoing bool
 	if d.hasSuffix() {
 		d.queue(events)
@@ -201,14 +204,21 @@ func (d *documentDriver) hasSuffix() bool { return d.suffixHead < len(d.suffix) 
 // emitter directly and never touch the suffix queue.
 func (d *documentDriver) consumeFresh(events []token.BlockEvent, emit documentEmitter) bool {
 	for i := range events {
-		tokens, cursor := d.start(events[i])
+		ev := &events[i]
+		if ev.Type != token.LeafBlock {
+			if !emit(*ev, nil) {
+				return false
+			}
+			continue
+		}
+		tokens, cursor := d.start(ev)
 		if cursor != nil {
 			d.cursor = cursor
-			d.suffix = append(d.suffix, events[i])
+			d.suffix = append(d.suffix, *ev)
 			d.queue(events[i+1:])
 			return true
 		}
-		if !emit(events[i], tokens) {
+		if !emit(*ev, tokens) {
 			return false
 		}
 	}
@@ -224,11 +234,13 @@ func (d *documentDriver) drain(emit documentEmitter) bool {
 		event := d.suffix[d.suffixHead]
 		var tokens []token.Inline
 		if d.cursor == nil {
-			var cursor drive.Cursor
-			tokens, cursor = d.start(event)
-			if cursor != nil {
-				d.cursor = cursor
-				return true
+			if event.Type == token.LeafBlock {
+				var cursor drive.Cursor
+				tokens, cursor = d.start(&event)
+				if cursor != nil {
+					d.cursor = cursor
+					return true
+				}
 			}
 		} else {
 			var complete bool
@@ -251,7 +263,7 @@ func (d *documentDriver) drain(emit documentEmitter) bool {
 	return true
 }
 
-func (d *documentDriver) start(event token.BlockEvent) ([]token.Inline, drive.Cursor) {
+func (d *documentDriver) start(event *token.BlockEvent) ([]token.Inline, drive.Cursor) {
 	if event.Type != token.LeafBlock {
 		return nil, nil
 	}

@@ -80,3 +80,54 @@ func jsonPatchBytes(b *testing.B, ops []mdflow.Patch) int {
 	}
 	return bytes
 }
+
+// BenchmarkPatchJSON includes parsing 64-byte chunks. Compare each pair
+// separately: the array encoders also emit brackets and commas for each
+// non-empty Feed, Provisional and Finish result.
+func BenchmarkPatchJSON(b *testing.B) {
+	src := Doc(50)
+	type countBytes func([]byte, error)
+	run := func(name string, marshal func([]mdflow.Patch, countBytes)) {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(src)))
+			b.ReportAllocs()
+			emitted := 0
+			add := func(data []byte, err error) {
+				if err != nil {
+					b.Fatal(err)
+				}
+				emitted += len(data)
+			}
+			encode := func(ops []mdflow.Patch) {
+				if len(ops) != 0 {
+					marshal(ops, add)
+				}
+			}
+			for b.Loop() {
+				s := parser.PatchStream()
+				for at := 0; at < len(src); at += chunkSize {
+					encode(s.Feed(src[at:min(at+chunkSize, len(src))]))
+					encode(s.Provisional())
+				}
+				encode(s.Finish())
+			}
+			b.ReportMetric(float64(emitted)/float64(b.N), "emitted-B/op")
+		})
+	}
+	run("Object/Marshal", func(ops []mdflow.Patch, add countBytes) {
+		for i := range ops {
+			add(json.Marshal(ops[i]))
+		}
+	})
+	run("Object/MarshalJSON", func(ops []mdflow.Patch, add countBytes) {
+		for i := range ops {
+			add(ops[i].MarshalJSON())
+		}
+	})
+	run("Array/Marshal", func(ops []mdflow.Patch, add countBytes) {
+		add(json.Marshal(ops))
+	})
+	run("Array/MarshalPatches", func(ops []mdflow.Patch, add countBytes) {
+		add(mdflow.MarshalPatches(ops))
+	})
+}

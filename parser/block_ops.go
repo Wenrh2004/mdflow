@@ -264,9 +264,7 @@ func (s *BlockState) beginLeaf(node token.Node) *openLeaf {
 // path turns the buffer into events when it closes. A leaf whose whole content
 // is on its opening line needs none of this and uses [BlockState.EmitLeaf].
 func (s *BlockState) beginLeafTag(node token.Node, tag token.Tag) *openLeaf {
-	lines := s.leafStore.lines
-	clear(lines)
-	s.leafStore = openLeaf{node: node, tag: tag, lines: lines[:0], blankFrom: -1}
+	s.leafStore.reset(node, tag)
 	s.leaf = &s.leafStore
 	if p := s.positions; p != nil {
 		p.beginLeaf()
@@ -406,35 +404,49 @@ func StartAccumulator[S any](s *BlockState, tag token.Tag, scratch S) {
 // Link reference definitions leading the paragraph are registered with the
 // document and left out, so the absorbed lines are [BlockState.OpenParagraphContent].
 func PromoteParagraph[S any](s *BlockState, tag token.Tag, scratch S) {
-	var lines []string
-	var sourceLines []sourceContent
-	if s.leaf != nil && s.leaf.node == token.Paragraph {
-		// Leading link reference definitions belong to the document, not to
-		// the promoted block. The last line is the header the table rule
-		// already chose. It stays in the table even when it looks like a
-		// definition (`prefix\n[x]: /u\n:-`); registering that line would
-		// publish the label and turn a later `[x]` into a link.
-		skip := leadingDefinitionLines(s.leaf.lines, nil)
-		if skip >= len(s.leaf.lines) && len(s.leaf.lines) > 0 {
-			skip = len(s.leaf.lines) - 1
-		}
-		if skip > 0 {
-			leadingDefinitionLines(s.leaf.lines[:skip], &s.references)
-		}
-		lines = append(lines, s.leaf.lines[skip:]...)
-		if p := s.positions; p != nil {
-			sourceLines = p.lines[skip:]
-			p.lines = nil
-		}
+	if s.leaf == nil || s.leaf.node != token.Paragraph {
+		lf := s.beginLeafTag(token.CustomLeaf, tag)
+		lf.scratch = scratch
+		return
 	}
-	s.leaf = nil // absorb the paragraph without emitting it
-	lf := s.beginLeafTag(token.CustomLeaf, tag)
-	lf.lines = append(lf.lines, lines...)
-	lf.scratch = scratch
-	if p := s.positions; p != nil && len(sourceLines) > 0 {
-		p.lines = sourceLines
-		p.leafStart = sourceLines[0].start
-		p.promotionEnd = p.line.stop
+	// Leading link reference definitions belong to the document, not to
+	// the promoted block. The last line is the header the table rule
+	// already chose. It stays in the table even when it looks like a
+	// definition (`prefix\n[x]: /u\n:-`); registering that line would
+	// publish the label and turn a later `[x]` into a link.
+	lines := s.leaf.lines
+	skip := leadingDefinitionLines(lines, nil)
+	if skip >= len(lines) && len(lines) > 0 {
+		skip = len(lines) - 1
+	}
+	if skip > 0 {
+		leadingDefinitionLines(lines[:skip], &s.references)
+		n := copy(lines, lines[skip:])
+		clear(lines[n:])
+		s.leaf.lines = lines[:n]
+	}
+	s.leafStore.resetKeepLines(token.CustomLeaf, tag)
+	s.leafStore.scratch = scratch
+	if p := s.positions; p != nil {
+		if skip > 0 {
+			if skip < len(p.lines) {
+				n := copy(p.lines, p.lines[skip:])
+				clear(p.lines[n:])
+				p.lines = p.lines[:n]
+			} else {
+				clear(p.lines)
+				p.lines = p.lines[:0]
+			}
+		}
+		p.leafEnd = p.line.stop
+		p.bodyAnchor = p.line.end
+		if len(p.lines) > 0 {
+			p.leafStart = p.lines[0].start
+			p.promotionEnd = p.line.stop
+		} else {
+			p.leafStart = p.marker(p.rest)
+			p.promotionEnd = 0
+		}
 	}
 }
 

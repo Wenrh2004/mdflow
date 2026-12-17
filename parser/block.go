@@ -73,6 +73,35 @@ type openLeaf struct {
 	context      token.InlineContext
 }
 
+func (lf *openLeaf) reset(node token.Node, tag token.Tag) {
+	if len(lf.lines) > 0 {
+		clear(lf.lines)
+		lf.lines = lf.lines[:0]
+	}
+	lf.resetKeepLines(node, tag)
+}
+
+func (lf *openLeaf) resetKeepLines(node token.Node, tag token.Tag) {
+	// Guard pointer clears to avoid unnecessary write barriers when the slot
+	// holds no scratch or info string from the previous leaf.
+	if lf.scratch != nil {
+		lf.scratch = nil
+	}
+	if lf.info != "" {
+		lf.info = ""
+	}
+	lf.fenceLen = 0
+	lf.fenceIndent = 0
+	lf.node = node
+	lf.tag = tag
+	lf.fenceChar = 0
+	lf.kind = leafOrdinary
+	lf.literal = false
+	lf.pendingBlank = 0
+	lf.blankFrom = -1
+	lf.context = 0
+}
+
 // BlockState is the block state machine's mutable state. Rules read and write
 // the container stack through it and emit events.
 type BlockState struct {
@@ -122,9 +151,7 @@ func (s *BlockState) reset(rules *RuleSet) {
 	s.delimitedEnds = s.delimitedEnds[:0]
 	s.discarding = false
 	s.leaf = nil
-	lines := s.leafStore.lines
-	clear(lines)
-	s.leafStore = openLeaf{lines: lines[:0], blankFrom: -1}
+	s.leafStore.reset(0, token.NoTag)
 	s.seq = 0
 	clear(s.events)
 	s.events = s.events[:0]
@@ -156,8 +183,10 @@ func (s *BlockState) feedLine(raw string) []token.BlockEvent {
 // feedBlockLine accepts an already normalised line. Preserve its original
 // column when a containing rule has consumed part of a tab stop.
 func (s *BlockState) feedBlockLine(line blockLine, sourceBytes int) []token.BlockEvent {
-	clear(s.events)
-	s.events = s.events[:0]
+	if len(s.events) > 0 {
+		clear(s.events)
+		s.events = s.events[:0]
+	}
 	s.references.input += int64(sourceBytes) + 1
 	// A suppressed subtree still needs the block grammar (including fences
 	// and list indentation), but its events and definitions stay isolated.
@@ -262,8 +291,10 @@ func (s *BlockState) feedBlockLine(line blockLine, sourceBytes int) []token.Bloc
 // after this call. Higher-level document drivers call it immediately after
 // their synchronous consumer returns.
 func (s *BlockState) releaseEvents() {
-	clear(s.events)
-	s.events = s.events[:0]
+	if len(s.events) > 0 {
+		clear(s.events)
+		s.events = s.events[:0]
+	}
 }
 
 // normalizeSourceLine applies CommonMark's mandatory U+0000 replacement and
@@ -284,8 +315,10 @@ func normalizeSourceLine(raw string) string {
 
 // closeAll closes every open block at end of input and returns the final events.
 func (s *BlockState) closeAll() []token.BlockEvent {
-	clear(s.events)
-	s.events = s.events[:0]
+	if len(s.events) > 0 {
+		clear(s.events)
+		s.events = s.events[:0]
+	}
 	s.closeLeaf()
 	s.closeContainersFrom(0)
 	return s.events
@@ -455,16 +488,6 @@ type blockParagraphInterruptor interface {
 	interruptsParagraphBlockLine(blockLine) bool
 }
 
-func interruptsParagraph(rule any, line blockLine) bool {
-	if r, ok := rule.(blockParagraphInterruptor); ok {
-		return r.interruptsParagraphBlockLine(line)
-	}
-	if r, ok := rule.(ParagraphInterruptor); ok {
-		return r.InterruptsParagraph(line.public())
-	}
-	return false
-}
-
 // continueContainer decides whether an open container continues on this line.
 func continueContainer(c *container, line blockLine) (blockLine, bool) {
 	switch {
@@ -494,9 +517,10 @@ func (s *BlockState) continueLine(rest blockLine) {
 	// A multi-line leaf that owns its own terminator (a table's body rows, a
 	// math block's contents) claims the line before any rule gets a say. The
 	// handlers come from RuleSet, so the core loop needs no knowledge of them.
-	if s.leaf != nil {
+	if s.leaf != nil && len(s.rules.continuations) > 0 {
+		pub := rest.public()
 		for _, fn := range s.rules.continuations {
-			if fn(s, rest.public()) {
+			if fn(s, pub) {
 				return
 			}
 		}
@@ -508,7 +532,11 @@ func (s *BlockState) continueLine(rest blockLine) {
 	// raw line and every earlier remainder is rejected without a scan.
 	raw := rest.raw
 	tbFrom := thematicSuffixStart(raw)
+	var indent int
+	var first byte
+	haveLead := false
 	for {
+		haveLead = false
 		if rest.raw != raw {
 			raw = rest.raw
 			tbFrom = thematicSuffixStart(raw)
@@ -524,7 +552,8 @@ func (s *BlockState) continueLine(rest blockLine) {
 				s.closeContainersFrom(len(s.stack) - 1)
 			}
 		}
-		indent, first := rest.lead()
+		indent, first = rest.lead()
+		haveLead = true
 		for i, cr := range s.rules.containerRules {
 			if !s.rules.region.containers[i].mayStart(indent, first) {
 				continue
@@ -549,7 +578,9 @@ func (s *BlockState) continueLine(rest blockLine) {
 		s.closeContainersFrom(len(s.stack) - 1)
 	}
 
-	indent, first := rest.lead()
+	if !haveLead {
+		indent, first = rest.lead()
+	}
 	for i, lr := range s.rules.leafRules {
 		if s.rules.region.leaves[i].mayStart(indent, first) && openLeafRule(lr, s, rest) {
 			return

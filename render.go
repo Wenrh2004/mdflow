@@ -1,10 +1,10 @@
 package mdflow
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"iter"
+	"math"
 	"strings"
 
 	"github.com/Wenrh2004/mdflow/internal/drive"
@@ -19,21 +19,85 @@ import (
 // HTML renders src to an HTML string.
 func (p *Parser) HTML(src string) string {
 	var b strings.Builder
-	b.Grow(len(src) + len(src)/2) // one reservation instead of repeated doubling
+	b.Grow(htmlCapHint(src))
 	p.renderTo(&b, src)
 	return b.String()
 }
 
-// Render streams src's HTML straight into w, never building a document-sized
-// intermediate string.
-func (p *Parser) Render(w io.Writer, src string) error {
-	if bw, ok := w.(renderer.Writer); ok {
-		p.renderTo(bw, src)
-		return nil
+// htmlCapHint returns an O(1) initial capacity estimate for HTML output.
+// Plain prose stays at 1.5x so it never over-allocates, while documents whose
+// first 1024 bytes contain markup or table triggers reserve 1.75x to avoid a
+// late builder reallocation.
+func htmlCapHint(src string) int {
+	return capHintForSize(len(src), hasMarkupPrefix(src))
+}
+
+func capHintForSize(n int, dense bool) int {
+	extra := n / 2
+	if dense {
+		extra += n / 4
 	}
-	bw := bufio.NewWriter(w)
-	p.renderTo(bw, src)
-	return bw.Flush()
+	if n <= math.MaxInt-extra {
+		return n + extra
+	}
+	return n
+}
+
+func hasMarkupPrefix(src string) bool {
+	prefix := src[:min(len(src), 1024)]
+	for i := 0; i < len(prefix); i++ {
+		switch prefix[i] {
+		case '|', '`', '*', '[':
+			return true
+		}
+	}
+	return false
+}
+
+// Render streams src's HTML straight into w, never building a document-sized
+// intermediate string. It returns the first write error. If w is buffered,
+// the caller remains responsible for flushing it.
+func (p *Parser) Render(w io.Writer, src string) error {
+	return p.RenderContext(context.Background(), w, src)
+}
+
+// Renderers emit individual tags without returning errors. A direct sink
+// has no final Flush at which the parser can otherwise observe a failure.
+type renderSink struct {
+	dst renderer.Writer
+	err error
+}
+
+func (w *renderSink) Write(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.dst.Write(p)
+	w.err = writeError(n, len(p), err)
+	return n, w.err
+}
+
+func (w *renderSink) WriteString(s string) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.dst.WriteString(s)
+	w.err = writeError(n, len(s), err)
+	return n, w.err
+}
+
+func (w *renderSink) WriteByte(b byte) error {
+	if w.err == nil {
+		w.err = w.dst.WriteByte(b)
+	}
+	return w.err
+}
+
+func writeError(n, want int, err error) error {
+	if err == nil && n < want {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 // renderTo picks the fast path when no middleware is installed. With an empty

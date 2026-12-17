@@ -98,6 +98,16 @@ func (d *blockDriver) WithSourcePositions() drive.Positioned {
 	return positionedDriver{d}
 }
 
+func (d *blockDriver) WithBlockPositions() drive.Positioned {
+	r := d.rules
+	if !r.canSkipInlines || len(r.documentClosers) != 0 || r.inline.emphasisFlanking != nil || r.inline.softBreakPolicy != nil {
+		return nil
+	}
+	blocks := d.WithSourcePositions()
+	d.positions.blocksOnly = true
+	return blocks
+}
+
 type positionedDriver struct{ *blockDriver }
 
 func (d positionedDriver) SetLine(start, end int) {
@@ -106,6 +116,9 @@ func (d positionedDriver) SetLine(start, end int) {
 
 func (d positionedDriver) AppendInline(dst []token.Inline, leaf token.Leaf) ([]token.Inline, drive.Cursor) {
 	p := d.positions
+	if p.blocksOnly {
+		return nil, nil
+	}
 	seq := p.leafSeq[p.inlineHead]
 	p.inlineHead++
 	if p.inlineHead == len(p.leafSeq) {
@@ -131,7 +144,7 @@ func (d positionedDriver) AppendInline(dst []token.Inline, leaf token.Leaf) ([]t
 func (d positionedDriver) TakeSource(event token.BlockEvent) *drive.BlockSource {
 	info := d.positions.bySeq[event.Seq]
 	delete(d.positions.bySeq, event.Seq)
-	if event.Type == token.LeafBlock {
+	if !d.positions.blocksOnly && event.Type == token.LeafBlock {
 		if event.Leaf.Literal {
 			info.source.Inline = []drive.Range{info.content.source(drive.Range{End: len(event.Leaf.Content)})}
 		} else {

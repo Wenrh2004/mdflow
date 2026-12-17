@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Wenrh2004/mdflow/internal/drive"
@@ -17,7 +18,11 @@ func (p *InlineRules) startPositioned(dst []token.Inline, src string, context to
 		return append(dst[:0], token.Inline{Node: token.Text, Text: text}), nil
 	}
 	s := p.acquireInlineState(src, context, refs, document)
-	s.positions = &inlineSource{items: make(map[int]drive.Range), output: ranges}
+	s.positions, s.spareSource = s.spareSource, nil
+	if s.positions == nil {
+		s.positions = new(inlineSource)
+	}
+	s.positions.output = ranges
 	if !runPositionedInline(s) {
 		return nil, &inlineCursor{state: s}
 	}
@@ -48,8 +53,8 @@ func (s *InlineState) parsePositionedSub(sub string) []token.Inline {
 // inlineSource follows stable arena indices through delimiter pairing, then
 // flattens ranges in the same presentation order as the tokens.
 type inlineSource struct {
-	items                map[int]drive.Range
-	text                 []drive.Range
+	items                []drive.Range
+	text                 textExtent
 	output               *[]drive.Range
 	step                 int
 	breakStart           int
@@ -59,38 +64,50 @@ type inlineSource struct {
 	innerStart, innerEnd int
 }
 
+// Retain at most 64 KiB of range entries per pooled state on 64-bit systems.
+const maxPooledInlineRanges = 4096
+
+func (p *inlineSource) reset() {
+	items := p.items[:0]
+	if cap(items) > maxPooledInlineRanges {
+		items = nil
+	}
+	*p = inlineSource{items: items}
+}
+
+func (p *inlineSource) clone() *inlineSource {
+	cloned := *p
+	cloned.items = slices.Clone(p.items)
+	cloned.inner = slices.Clone(p.inner)
+	output := slices.Clone(*p.output)
+	cloned.output = &output
+	return &cloned
+}
+
 func runPositionedInline(s *InlineState) bool {
 	p := s.positions
 	if s.waiting {
-		from, item, text := s.pos, len(s.items), len(s.text)
+		from, item := s.pos, len(s.items)
 		if !s.resumePending() {
 			return false
 		}
-		p.settle(s, from, item, text)
+		p.settle(s, from, item)
 	}
 	for s.pos < len(s.src) {
 		from := s.pos
-		if !s.parser.triggers[s.src[from]] {
-			for s.pos < len(s.src) && !s.parser.triggers[s.src[s.pos]] {
-				p.text = append(p.text, drive.Range{Start: s.pos, End: s.pos + 1})
-				s.pos++
-			}
-			s.addSource(from, s.pos)
+		if end := s.literalEnd(); end > from {
+			s.addSource(from, end)
+			p.text.track(s, drive.Range{Start: from, End: end})
+			s.pos = end
 			continue
 		}
-		item, text := len(s.items), len(s.text)
+		item := len(s.items)
 		p.step = from
 		p.inner = nil
 		p.partial = -1
 		p.breakStart = from
-		if s.src[from] == '\n' {
-			i := len(s.text)
-			for i > 0 && s.text[i-1] == ' ' {
-				i--
-			}
-			if i < len(p.text) {
-				p.breakStart = p.text[i].Start
-			}
+		if s.src[from] == '\n' && p.text.length > 0 && p.text.spacesStart >= 0 {
+			p.breakStart = p.text.spacesStart
 		}
 		matched := false
 		for _, rule := range s.parser.rules[s.src[from]] {
@@ -106,13 +123,85 @@ func runPositionedInline(s *InlineState) bool {
 			s.addSource(from, from+1)
 			s.pos++
 		}
-		p.settle(s, from, item, text)
+		p.settle(s, from, item)
 	}
 	return true
 }
 
-func (p *inlineSource) settle(s *InlineState, from, item, text int) {
+// textExtent tracks the source boundaries of the pending text token.
+// A flush can trim trailing spaces and tabs, or retract the last '!' for
+// an image. Keeping these boundaries avoids a range per output byte.
+type textExtent struct {
+	length                  int
+	start, end              int
+	trimmedEnd, spacesStart int
+	previousEnd             int // before the most recent append
+}
+
+// Account for the whole step after Match returns. A rule can mix a
+// literal delimiter with generated text before advancing the cursor.
+func (t *textExtent) track(s *InlineState, span drive.Range) {
+	if s.textFrom >= 0 {
+		trackPendingText(t, s.src[s.textFrom:s.textEnd], s.src, span)
+	} else {
+		trackPendingText(t, s.text, s.src, span)
+	}
+}
+
+func trackPendingText[T string | []byte](t *textExtent, text T, src string, span drive.Range) {
+	if len(text) == t.length {
+		return
+	}
+	added := text[t.length:]
+	verbatim := len(added) == span.End-span.Start && string(added) == src[span.Start:span.End]
+	if t.length == 0 {
+		t.start = span.Start
+	}
+	// Literal offsets advance with the source. Every byte produced by a
+	// single escape or entity maps to the complete spelling.
+	keep, spaces := trimInlineSpace(added)
+	if keep != 0 {
+		t.trimmedEnd = span.End
+		if verbatim {
+			t.trimmedEnd = span.Start + keep
+		}
+	}
+	if spaces == 0 {
+		t.spacesStart = -1
+	} else if spaces < len(added) || t.length == 0 || t.spacesStart < 0 {
+		t.spacesStart = span.Start
+		if verbatim {
+			t.spacesStart += len(added) - spaces
+		}
+	}
+	t.length = len(text)
+	t.previousEnd, t.end = t.end, span.End
+}
+
+// A rule can flush text or pair delimiters before its other items are
+// positioned. Mark the gaps explicitly: [0, 0) is a valid opening marker.
+func (p *inlineSource) extend(n int) {
+	for len(p.items) < n {
+		p.items = append(p.items, drive.Range{Start: -1})
+	}
+}
+
+func (p *inlineSource) itemRange(i int) drive.Range {
+	r := p.items[i]
+	if r.Start < 0 {
+		return drive.Range{}
+	}
+	return r
+}
+
+func (p *inlineSource) settle(s *InlineState, from, item int) {
 	span := drive.Range{Start: from, End: s.pos}
+	// Escapes and entities often only append to the pending text.
+	p.text.track(s, span)
+	if len(s.items) == item {
+		return
+	}
+	p.extend(len(s.items))
 	if p.partial >= item {
 		p.items[p.partial] = drive.Range{Start: p.partialStart, End: s.pos}
 	}
@@ -121,26 +210,12 @@ func (p *inlineSource) settle(s *InlineState, from, item, text int) {
 		if s.items[i].tok.Node == textBoundary {
 			continue
 		}
-		if _, ok := p.items[i]; !ok {
+		if p.items[i].Start < 0 {
 			emitted = append(emitted, i)
 		}
 	}
 	if len(emitted) != 0 {
 		p.placeTokens(s, span, emitted)
-		text = len(p.text)
-	}
-	if len(s.text) <= text {
-		p.text = p.text[:min(len(p.text), len(s.text))]
-		return
-	}
-	added := s.text[text:]
-	verbatim := len(added) == s.pos-from && string(added) == s.src[from:s.pos]
-	for i := range added {
-		part := span
-		if verbatim {
-			part = drive.Range{Start: from + i, End: from + i + 1}
-		}
-		p.text = append(p.text, part)
 	}
 }
 
@@ -183,24 +258,34 @@ func (p *inlineSource) placeTokens(s *InlineState, span drive.Range, items []int
 	}
 }
 
-func (p *inlineSource) flush(s *InlineState, item int) {
-	if n := len(s.text); n > 0 {
-		if n <= len(p.text) {
-			p.items[item] = drive.Range{Start: p.text[0].Start, End: p.text[n-1].End}
-		} else {
-			// An extension can add and flush text in one rule invocation.
-			// The end of that rule's span is only known after it advances.
-			p.partial, p.partialStart = item, p.step
-			if len(p.text) != 0 {
-				p.partialStart = p.text[0].Start
-			}
+func (p *inlineSource) flush(s *InlineState, item, n int) {
+	t := p.text
+	p.text = textExtent{}
+	if n == 0 {
+		return
+	}
+	if n > t.length {
+		// A rule may add and flush text before advancing its cursor.
+		p.partial, p.partialStart = item, p.step
+		if t.length != 0 {
+			p.partialStart = t.start
+		}
+		return
+	}
+	end := t.end
+	if n < t.length {
+		end = t.trimmedEnd
+		if s.imageBangAt == s.pos {
+			end = t.previousEnd
 		}
 	}
-	p.text = p.text[:0]
+	p.extend(item + 1)
+	p.items[item] = drive.Range{Start: t.start, End: end}
 }
 
 func (p *inlineSource) pair(opener, closer, open, close, n int) {
-	a, b := p.items[opener], p.items[closer]
+	p.extend(max(open, close) + 1)
+	a, b := p.itemRange(opener), p.itemRange(closer)
 	p.items[open] = drive.Range{Start: a.End - n, End: a.End}
 	p.items[close] = drive.Range{Start: b.Start, End: b.Start + n}
 	a.End -= n
@@ -221,7 +306,7 @@ func (p *inlineSource) flatten(s *InlineState) {
 			continue
 		}
 		text := item.delimiterChar != 0 || item.tok.Node == token.Text
-		r := p.items[i]
+		r := p.itemRange(i)
 		if previousText && text {
 			out[len(out)-1].End = r.End
 		} else {

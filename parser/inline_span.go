@@ -87,7 +87,7 @@ func (m *inlineSpans) skip(s *InlineState) bool {
 			m.skips = make(map[int]int)
 		}
 		if m.lookahead == nil {
-			m.lookahead = &spanLookahead{}
+			m.lookahead = &spanLookahead{nextTrigger: s.nextTrigger}
 		}
 		m.scanned = m.index(s, s.src, s.pos, 0, m.lookahead)
 		if after, ok := m.skips[s.pos]; ok {
@@ -121,14 +121,16 @@ func (m *inlineSpans) skip(s *InlineState) bool {
 // indexes still describe the same source and advance monotonically across
 // bodies, including extension probes for missing closers.
 type spanLookahead struct {
-	bare      bareLinkDestinationCache
-	backticks backtickScanCache
-	autolink  autolinkScanCache
-	memos     []inlineMemoSlot
+	nextTrigger  int
+	bareLinkEnds []int
+	backticks    backtickScanCache
+	autolink     autolinkScanCache
+	memos        []inlineMemoSlot
 }
 
 func (a *spanLookahead) swap(s *InlineState) {
-	a.bare, s.bareLinkDest = s.bareLinkDest, a.bare
+	a.nextTrigger, s.nextTrigger = s.nextTrigger, a.nextTrigger
+	a.bareLinkEnds, s.bareLinkEnds = s.bareLinkEnds, a.bareLinkEnds
 	a.backticks, s.backticks = s.backticks, a.backticks
 	a.autolink, s.autolink = s.autolink, a.autolink
 	a.memos, s.memos = s.memos, a.memos

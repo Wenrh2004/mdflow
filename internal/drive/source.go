@@ -17,7 +17,7 @@ type BlockSource struct {
 	Inline []Range
 }
 
-// Positioned is the driver used only by the source-position event stream.
+// Positioned associates block events with their original source ranges.
 type Positioned interface {
 	Block
 	SetLine(start, end int)
@@ -27,6 +27,9 @@ type Positioned interface {
 // Positionable is implemented by the parser's block driver.
 type Positionable interface {
 	WithSourcePositions() Positioned
+	// WithBlockPositions omits the inline phase. It returns nil if any
+	// installed hook or rule requires the complete event stream.
+	WithBlockPositions() Positioned
 }
 
 // NextLine returns the text and exclusive end of a logical line. The caller

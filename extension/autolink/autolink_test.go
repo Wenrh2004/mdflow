@@ -198,8 +198,7 @@ func TestSlowPathWithoutAtDoesNotAllocateEmailMemo(t *testing.T) {
 	const src = "* plain prose without an address."
 	// sync.Pool drops cached states at random under the race detector, so a
 	// single AllocsPerRun average moves. The minimum over repeated parses is
-	// stable: a pool hit still allocates newAtScanMemo on the regressed path,
-	// and allocates nothing extra once that memo is gone.
+	// stable. Even a pool hit would expose an allocation per email probe.
 	for i := 0; i < 32; i++ {
 		autolinkTokenSink = with.Inline().Parse(src)
 		if len(autolinkTokenSink) == 0 {
@@ -304,5 +303,117 @@ func TestEmailScanStaysLinear(t *testing.T) {
 		if work > base*scale+128 {
 			t.Fatalf("scale %d: work grew from %d to %d — super-linear scan", scale, base, work)
 		}
+	}
+}
+
+func TestAutolinkCandidateWork(t *testing.T) {
+	rules := parser.New()
+	autolink.Syntax(rules)
+	for _, n := range []int{128, 512, 2048} {
+		for _, tc := range []struct{ input, dest string }{
+			{strings.Repeat("abc ", n) + "a+b@host.co", "mailto:a+b@host.co"},
+			{strings.Repeat("a", n) + "@invalid user@ok.co", "mailto:user@ok.co"},
+			{strings.Repeat("a_", n) + "@end.io", "mailto:" + strings.Repeat("a_", n) + "@end.io"},
+			{strings.Repeat("www.a_", n) + " www.good.org", "http://www.good.org"},
+		} {
+			out, work := rules.Inline().ParseWork(tc.input)
+			var links []string
+			for _, tok := range out {
+				if tok.Node == token.Link && !tok.Close {
+					links = append(links, tok.Dest)
+				}
+			}
+			if len(links) != 1 || links[0] != tc.dest {
+				t.Fatalf("n=%d: unexpected destinations %q", n, links)
+			}
+			if work > 16*len(tc.input) {
+				t.Fatalf("work=%d for %d bytes", work, len(tc.input))
+			}
+		}
+	}
+}
+
+func TestMinimalAutolinksAndNearMisses(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(autolink.Autolink))
+	rules := parser.New()
+	autolink.Syntax(rules)
+	inline := rules.Inline()
+
+	cases := []struct {
+		name     string
+		in       string
+		want     string
+		fastZero bool
+	}{
+		{"min email", "a@b.c", `<a href="mailto:a@b.c">a@b.c</a>`, false},
+		{"min www", "www.a.b", `<a href="http://www.a.b">www.a.b</a>`, false},
+		{"min ftp", "ftp://a.b", `<a href="ftp://a.b">ftp://a.b</a>`, false},
+		{"min http", "http://a.b", `<a href="http://a.b">http://a.b</a>`, false},
+		{"min https", "https://a.b", `<a href="https://a.b">https://a.b</a>`, false},
+		{"near-miss email", "a@b", "a@b", true},
+		{"near-miss www", "www.a", "www.a", true},
+		{"near-miss ftp", "ftp://a", "ftp://a", true},
+		{"sentence ending in dot", "Hello world.", "Hello world.", true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, want := p.HTML(tc.in+"\n"), "<p>"+tc.want+"</p>\n"; got != want {
+				t.Errorf("unmarked HTML(%q)\n got: %q\nwant: %q", tc.in, got, want)
+			}
+			marked := "*marked* " + tc.in
+			if got, want := p.HTML(marked+"\n"), "<p><em>marked</em> "+tc.want+"</p>\n"; got != want {
+				t.Errorf("marked HTML(%q)\n got: %q\nwant: %q", marked, got, want)
+			}
+			if tc.fastZero {
+				if _, work := inline.ParseWork(tc.in); work != 0 {
+					t.Errorf("unmarked ParseWork(%q) = %d, want 0", tc.in, work)
+				}
+			}
+		})
+	}
+}
+
+func TestAutolinkDispatchAndMightMatchBounds(t *testing.T) {
+	p := mdflow.New(mdflow.WithExtensions(autolink.Autolink))
+	rules := parser.New()
+	autolink.Syntax(rules)
+	inline := rules.Inline()
+
+	cases := []struct {
+		name     string
+		in       string
+		want     string
+		fastZero bool
+	}{
+		{"email starting with w", "www.x@example.com", `<a href="mailto:www.x@example.com">www.x@example.com</a>`, false},
+		{"email starting with h", "http@example.com", `<a href="mailto:http@example.com">http@example.com</a>`, false},
+		{"email starting with H", "HTTP@example.com", `<a href="mailto:HTTP@example.com">HTTP@example.com</a>`, false},
+		{"email starting with f", "ftp@example.com", `<a href="mailto:ftp@example.com">ftp@example.com</a>`, false},
+		{"email starting with F", "FTP@example.com", `<a href="mailto:FTP@example.com">FTP@example.com</a>`, false},
+		{"uppercase WWW is not a link", "WWW.example.com", "WWW.example.com", true},
+		{"colon before https url", "a:b https://example.com", `a:b <a href="https://example.com">https://example.com</a>`, false},
+		{"colon before ftp url", "foo:bar ftp://a.b", `foo:bar <a href="ftp://a.b">ftp://a.b</a>`, false},
+		{"multiple colons without scheme", "a:b:c:d.e", "a:b:c:d.e", true},
+		{"trailing www dot", "abcwww.", "abcwww.", true},
+		{"www without second domain label", "xxwww.a", "xxwww.a", true},
+		{"underscore in penultimate domain segment", "www.a_b.c", "www.a_b.c", false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, want := p.HTML(tc.in+"\n"), "<p>"+tc.want+"</p>\n"; got != want {
+				t.Errorf("HTML(%q)\n got: %q\nwant: %q", tc.in, got, want)
+			}
+			marked := "*marked* " + tc.in
+			if got, want := p.HTML(marked+"\n"), "<p><em>marked</em> "+tc.want+"</p>\n"; got != want {
+				t.Errorf("marked HTML(%q)\n got: %q\nwant: %q", marked, got, want)
+			}
+			if tc.fastZero {
+				if _, work := inline.ParseWork(tc.in); work != 0 {
+					t.Errorf("unmarked ParseWork(%q) = %d, want 0", tc.in, work)
+				}
+			}
+		})
 	}
 }

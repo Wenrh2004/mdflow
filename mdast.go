@@ -31,6 +31,66 @@ type mdastWriter struct {
 	starts []int
 }
 
+// Keep fields in the order encoding/json used for sorted map keys. Separate
+// shapes make nullable fields explicit without reserving them on every node.
+// For children, omitzero preserves [] on empty parents and omits nil on leaves.
+type mdastNode struct {
+	Children []any         `json:"children,omitzero"`
+	Depth    int           `json:"depth,omitempty"`
+	Position mdastPosition `json:"position,omitzero"`
+	Type     string        `json:"type"`
+}
+
+type mdastLiteral struct {
+	Position mdastPosition `json:"position,omitzero"`
+	Type     string        `json:"type"`
+	Value    string        `json:"value"`
+}
+
+type mdastCode struct {
+	Lang *string `json:"lang"`
+	Meta *string `json:"meta"`
+	mdastLiteral
+}
+
+type mdastLink struct {
+	Alt      *string       `json:"alt,omitempty"`
+	Children []any         `json:"children,omitzero"`
+	Position mdastPosition `json:"position,omitzero"`
+	Title    *string       `json:"title"`
+	Type     string        `json:"type"`
+	URL      string        `json:"url"`
+}
+
+type mdastList struct {
+	Children []mdastListItem `json:"children"`
+	Ordered  bool            `json:"ordered"`
+	Position mdastPosition   `json:"position,omitzero"`
+	Spread   bool            `json:"spread"`
+	Start    *int            `json:"start"`
+	Type     string          `json:"type"`
+}
+
+type mdastListItem struct {
+	Checked  *bool         `json:"checked,omitempty"`
+	Children []any         `json:"children"`
+	Position mdastPosition `json:"position,omitzero"`
+	Spread   bool          `json:"spread"`
+	Type     string        `json:"type"`
+}
+
+type mdastTable struct {
+	Align    []any           `json:"align"`
+	Children []mdastTableRow `json:"children"`
+	Position mdastPosition   `json:"position,omitzero"`
+	Type     string          `json:"type"`
+}
+
+type mdastTableRow struct {
+	Children []mdastNode `json:"children"`
+	Type     string      `json:"type"`
+}
+
 func mdastJSON(src string, root *mdNode) ([]byte, error) {
 	w := mdastWriter{size: len(src), starts: []int{0}}
 	drive.EachSourceLine(src, func(line string, start, end int) bool {
@@ -39,12 +99,11 @@ func mdastJSON(src string, root *mdNode) ([]byte, error) {
 		}
 		return true
 	})
-	node := map[string]any{
-		"type":     "root",
-		"children": w.flow(root.children),
-	}
-	w.putPos(node, Range{Start: 0, End: len(src)})
-	return json.Marshal(node)
+	return json.Marshal(mdastNode{
+		Type:     "root",
+		Children: w.flow(root.children),
+		Position: w.position(Range{End: len(src)}),
+	})
 }
 
 func (w *mdastWriter) flow(nodes []*mdNode) []any {
@@ -57,144 +116,89 @@ func (w *mdastWriter) flow(nodes []*mdNode) []any {
 	return out
 }
 
-func (w *mdastWriter) block(n *mdNode) map[string]any {
+func (w *mdastWriter) block(n *mdNode) any {
+	pos := w.position(n.ev.Source)
 	switch n.ev.Node {
 	case token.Heading:
-		level := n.ev.Level
-		if level < 1 {
-			level = 1
+		return mdastNode{
+			Type:     "heading",
+			Depth:    min(6, max(1, n.ev.Level)),
+			Children: w.phrasing(n.children),
+			Position: pos,
 		}
-		if level > 6 {
-			level = 6
+	case token.Paragraph, token.CustomLeaf:
+		if n.ev.Node == token.CustomLeaf && n.ev.Tag == rawBlockTag {
+			return mdastLiteral{Type: "html", Value: literalBody(n), Position: pos}
 		}
-		m := map[string]any{
-			"type":     "heading",
-			"depth":    level,
-			"children": w.phrasing(n.children),
-		}
-		w.putPos(m, n.ev.Source)
-		return m
-	case token.Paragraph:
-		m := map[string]any{
-			"type":     "paragraph",
-			"children": w.phrasing(n.children),
-		}
-		w.putPos(m, n.ev.Source)
-		return m
+		return mdastNode{Type: "paragraph", Children: w.phrasing(n.children), Position: pos}
 	case token.CodeBlock:
 		lang, meta := splitInfo(n.ev.Info)
-		m := map[string]any{
-			"type":  "code",
-			"lang":  nil,
-			"meta":  nil,
-			"value": literalBody(n),
+		return mdastCode{
+			Lang:         nullableString(lang),
+			Meta:         nullableString(meta),
+			mdastLiteral: mdastLiteral{Type: "code", Value: literalBody(n), Position: pos},
 		}
-		if lang != "" {
-			m["lang"] = lang
-		}
-		if meta != "" {
-			m["meta"] = meta
-		}
-		w.putPos(m, n.ev.Source)
-		return m
 	case token.ThematicBreak:
-		m := map[string]any{"type": "thematicBreak"}
-		w.putPos(m, n.ev.Source)
-		return m
+		return mdastNode{Type: "thematicBreak", Position: pos}
 	case token.Blockquote:
-		m := map[string]any{
-			"type":     "blockquote",
-			"children": w.flow(n.children),
-		}
-		w.putPos(m, n.ev.Source)
-		return m
+		return mdastNode{Type: "blockquote", Children: w.flow(n.children), Position: pos}
 	case token.List:
-		var start any
+		var start *int
 		if n.ev.Ordered {
-			start = n.ev.Start
+			start = new(n.ev.Start)
 		}
-		m := map[string]any{
-			"type":     "list",
-			"ordered":  n.ev.Ordered,
-			"start":    start,
-			"spread":   !n.ev.Tight,
-			"children": w.items(n),
+		return mdastList{
+			Type:     "list",
+			Ordered:  n.ev.Ordered,
+			Start:    start,
+			Spread:   !n.ev.Tight,
+			Children: w.items(n),
+			Position: pos,
 		}
-		w.putPos(m, n.ev.Source)
-		return m
-	case token.CustomLeaf:
-		if n.ev.Tag == rawBlockTag {
-			m := map[string]any{"type": "html", "value": literalBody(n)}
-			w.putPos(m, n.ev.Source)
-			return m
-		}
-		m := map[string]any{
-			"type":     "paragraph",
-			"children": w.phrasing(n.children),
-		}
-		w.putPos(m, n.ev.Source)
-		return m
 	case token.CustomContainer:
 		if n.ev.Tag == extTableTag {
-			return w.table(n)
+			return w.table(n, pos)
 		}
-		return w.transparent(n)
+		return w.transparent(n, pos)
 	default:
 		return nil
 	}
 }
 
-func (w *mdastWriter) items(list *mdNode) []any {
-	out := make([]any, 0, len(list.children))
+func (w *mdastWriter) items(list *mdNode) []mdastListItem {
+	out := make([]mdastListItem, 0, len(list.children))
 	for _, item := range list.children {
 		if item.ev.Node != token.ListItem {
 			continue
 		}
-		checked, isTask := taskChecked(item)
-		children := item.children
-		if isTask {
-			children = skipTaskMarker(children)
-		}
-		m := map[string]any{
-			"type":     "listItem",
-			"spread":   !list.ev.Tight,
-			"children": w.flow(children),
-		}
-		if isTask {
-			m["checked"] = checked
-		}
-		w.putPos(m, item.ev.Source)
-		out = append(out, m)
+		checked, children := splitTaskMarker(item.children)
+		out = append(out, mdastListItem{
+			Type:     "listItem",
+			Checked:  checked,
+			Spread:   !list.ev.Tight,
+			Children: w.flow(children),
+			Position: w.position(item.ev.Source),
+		})
 	}
 	return out
 }
 
 const taskMarkerName = "github.com/Wenrh2004/mdflow/extension/tasklist.task_list_marker"
 
-func taskChecked(item *mdNode) (checked bool, ok bool) {
-	if len(item.children) == 0 || item.children[0].ev.Node != token.Paragraph {
-		return false, false
-	}
-	para := item.children[0]
-	if len(para.children) == 0 || !isTaskMarker(para.children[0].ev) {
-		return false, false
-	}
-	text := para.children[0].ev.Text
-	return len(text) >= 2 && (text[1] == 'x' || text[1] == 'X'), true
-}
-
 func isTaskMarker(e Event) bool {
 	return e.Node == token.Custom && e.IsAtomic() && e.Tag != token.NoTag && e.Tag.String() == taskMarkerName
 }
 
-func skipTaskMarker(blocks []*mdNode) []*mdNode {
+func splitTaskMarker(blocks []*mdNode) (*bool, []*mdNode) {
 	if len(blocks) == 0 || blocks[0].ev.Node != token.Paragraph {
-		return blocks
+		return nil, blocks
 	}
 	para := blocks[0]
 	if len(para.children) == 0 || !isTaskMarker(para.children[0].ev) {
-		return blocks
+		return nil, blocks
 	}
+	text := para.children[0].ev.Text
+	checked := len(text) >= 2 && (text[1] == 'x' || text[1] == 'X')
 	kids := para.children[1:]
 	if len(kids) > 0 && kids[0].ev.Type == TextEvent {
 		kids[0].ev.Text = strings.TrimPrefix(kids[0].ev.Text, " ")
@@ -204,38 +208,36 @@ func skipTaskMarker(blocks []*mdNode) []*mdNode {
 	out := make([]*mdNode, len(blocks))
 	copy(out, blocks)
 	out[0] = &clone
-	return out
+	return &checked, out
 }
 
-func (w *mdastWriter) table(n *mdNode) map[string]any {
+func (w *mdastWriter) table(n *mdNode, pos mdastPosition) mdastTable {
 	rows := tableNodeRows(n)
-	align := make([]any, 0)
+	var header []*mdNode
 	if len(rows) > 0 {
-		for _, cell := range rows[0] {
-			align = append(align, alignJSON(cell.ev.Align))
-		}
+		header = rows[0]
 	}
-	body := make([]any, 0, len(rows))
-	for _, row := range rows {
-		cells := make([]any, 0, len(row))
-		for _, cell := range row {
-			cm := map[string]any{
-				"type":     "tableCell",
-				"children": w.phrasing(cell.children),
+	table := mdastTable{
+		Type:     "table",
+		Align:    make([]any, len(header)),
+		Children: make([]mdastTableRow, len(rows)),
+		Position: pos,
+	}
+	for i, cell := range header {
+		table.Align[i] = alignJSON(cell.ev.Align)
+	}
+	for i, row := range rows {
+		cells := make([]mdastNode, len(row))
+		for j, cell := range row {
+			cells[j] = mdastNode{
+				Type:     "tableCell",
+				Children: w.phrasing(cell.children),
+				Position: w.position(cell.ev.Source),
 			}
-			w.putPos(cm, cell.ev.Source)
-			cells = append(cells, cm)
 		}
-		rm := map[string]any{"type": "tableRow", "children": cells}
-		body = append(body, rm)
+		table.Children[i] = mdastTableRow{Type: "tableRow", Children: cells}
 	}
-	m := map[string]any{
-		"type":     "table",
-		"align":    align,
-		"children": body,
-	}
-	w.putPos(m, n.ev.Source)
-	return m
+	return table
 }
 
 func alignJSON(a token.Align) any {
@@ -251,24 +253,18 @@ func alignJSON(a token.Align) any {
 	}
 }
 
-func (w *mdastWriter) transparent(n *mdNode) map[string]any {
+func (w *mdastWriter) transparent(n *mdNode, pos mdastPosition) any {
 	// A container the exporter does not name still has to contribute its
 	// blocks. Returning the first block would drop the rest, so a synthetic
 	// blockquote keeps them in reading order without inventing a node type.
 	kids := w.flow(n.children)
 	if len(kids) == 1 {
-		if m, ok := kids[0].(map[string]any); ok {
-			return m
-		}
+		return kids[0]
 	}
 	if len(kids) == 0 && n.ev.Literal {
-		m := map[string]any{"type": "paragraph", "children": w.phrasing(n.children)}
-		w.putPos(m, n.ev.Source)
-		return m
+		return mdastNode{Type: "paragraph", Children: w.phrasing(n.children), Position: pos}
 	}
-	m := map[string]any{"type": "blockquote", "children": kids}
-	w.putPos(m, n.ev.Source)
-	return m
+	return mdastNode{Type: "blockquote", Children: kids, Position: pos}
 }
 
 func (w *mdastWriter) phrasing(nodes []*mdNode) []any {
@@ -279,9 +275,7 @@ func (w *mdastWriter) phrasing(nodes []*mdNode) []any {
 	var span Range
 	flush := func() {
 		if text.Len() != 0 {
-			m := map[string]any{"type": "text", "value": text.String()}
-			w.putPos(m, span)
-			out = append(out, m)
+			out = append(out, mdastLiteral{Type: "text", Value: text.String(), Position: w.position(span)})
 			text.Reset()
 		}
 	}
@@ -298,7 +292,6 @@ func (w *mdastWriter) phrasing(nodes []*mdNode) []any {
 		default:
 			if m := w.inline(n); m != nil {
 				flush()
-				w.putPos(m, n.ev.Source)
 				out = append(out, m)
 			} else {
 				for _, child := range n.children {
@@ -322,47 +315,44 @@ func (w *mdastWriter) phrasing(nodes []*mdNode) []any {
 	return out
 }
 
-func (w *mdastWriter) inline(n *mdNode) map[string]any {
+func (w *mdastWriter) inline(n *mdNode) any {
+	pos := w.position(n.ev.Source)
 	if n.ev.Type == CodeEvent {
-		return map[string]any{"type": "inlineCode", "value": n.ev.Text}
+		return mdastLiteral{Type: "inlineCode", Value: n.ev.Text, Position: pos}
 	}
 	switch n.ev.Node {
 	case token.HardBreak:
-		return map[string]any{"type": "break"}
+		return mdastNode{Type: "break", Position: pos}
 	case token.Emph:
-		return map[string]any{"type": "emphasis", "children": w.phrasing(n.children)}
+		return mdastNode{Type: "emphasis", Children: w.phrasing(n.children), Position: pos}
 	case token.Strong:
-		return map[string]any{"type": "strong", "children": w.phrasing(n.children)}
-	case token.Link:
-		return map[string]any{
-			"type":     "link",
-			"url":      n.ev.Dest,
-			"title":    titleJSON(n.ev.Title),
-			"children": w.phrasing(n.children),
+		return mdastNode{Type: "strong", Children: w.phrasing(n.children), Position: pos}
+	case token.Link, token.Image:
+		link := mdastLink{URL: n.ev.Dest, Title: nullableString(n.ev.Title), Position: pos}
+		if n.ev.Node == token.Image {
+			link.Type = "image"
+			link.Alt = new(plainAlt(n.children))
+		} else {
+			link.Type = "link"
+			link.Children = w.phrasing(n.children)
 		}
-	case token.Image:
-		return map[string]any{
-			"type":  "image",
-			"url":   n.ev.Dest,
-			"title": titleJSON(n.ev.Title),
-			"alt":   plainAlt(n.children),
-		}
+		return link
 	case token.Custom:
 		switch n.ev.Tag {
 		case extStrikeTag:
-			return map[string]any{"type": "delete", "children": w.phrasing(n.children)}
+			return mdastNode{Type: "delete", Children: w.phrasing(n.children), Position: pos}
 		case rawInlineTag:
-			return map[string]any{"type": "html", "value": n.ev.Text}
+			return mdastLiteral{Type: "html", Value: n.ev.Text, Position: pos}
 		}
 	}
 	return nil
 }
 
-func titleJSON(title string) any {
-	if title == "" {
+func nullableString(s string) *string {
+	if s == "" {
 		return nil
 	}
-	return title
+	return &s
 }
 
 func plainAlt(nodes []*mdNode) string {
@@ -403,9 +393,9 @@ func (w *mdastWriter) point(offset int) mdastPoint {
 	return mdastPoint{Line: line, Column: offset - w.starts[line-1] + 1, Offset: offset}
 }
 
-func (w *mdastWriter) putPos(m map[string]any, r Range) {
+func (w *mdastWriter) position(r Range) mdastPosition {
 	if r.Start < 0 || r.End < r.Start || r.End > w.size || r == (Range{}) {
-		return
+		return mdastPosition{}
 	}
-	m["position"] = mdastPosition{Start: w.point(r.Start), End: w.point(r.End)}
+	return mdastPosition{Start: w.point(r.Start), End: w.point(r.End)}
 }

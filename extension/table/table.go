@@ -12,6 +12,7 @@
 package table
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Wenrh2004/mdflow"
@@ -33,10 +34,12 @@ var (
 	tableCellTag = token.NewTag("github.com/Wenrh2004/mdflow/extension/table.table_cell")
 )
 
-// tableScratch is the per-table state a rule writes at open and a finaliser
-// reads back at close: one alignment per column, parsed from the delimiter row.
-// It is written once and only read afterwards, so [parser.BlockState.Clone]'s
-// shallow copy of it is safe.
+// tableScratch is the fallback per-table state for tables with four or more
+// columns: one alignment per column, parsed from the delimiter row. Tables with
+// one to three columns encode their alignments into a compact uint8 so boxing
+// into any hits Go's staticuint64s table with zero heap allocations. Both
+// forms are immutable after open, so [parser.BlockState.Clone]'s shallow copy
+// is safe.
 type tableScratch struct {
 	aligns []token.Align
 }
@@ -82,7 +85,7 @@ func holdHeader(s *parser.BlockState) {
 	// view. Any other paragraph still streams; a pipeless one-cell table is
 	// recognised when the delimiter arrives, without blanking ordinary prose.
 	lines := s.OpenParagraphContent()
-	if len(lines) == 1 && strings.ContainsRune(lines[0], '|') {
+	if len(lines) == 1 && strings.IndexByte(lines[0], '|') >= 0 {
 		s.DiscardOpenParagraph()
 	}
 }
@@ -116,20 +119,11 @@ var tableStartBytes = []byte{'|', ':', '-'}
 // MightRewriteParagraph reports a delimiter row, which promotes the open
 // paragraph into a table header.
 func (tableRule) MightRewriteParagraph(line parser.Line) bool {
-	text := line.Text
-	if delimiterIndent(text) > 3 || !strings.ContainsRune(text, '-') || onlyHyphens(text) {
+	if !isDelimiterRowCandidate(line.Text) {
 		return false
 	}
-	// Anything outside the delimiter alphabet is ordinary paragraph text.
-	// Rejecting it here avoids allocating a cell split for "- item".
-	for i := 0; i < len(text); i++ {
-		switch text[i] {
-		case ' ', '\t', '\v', '\f', '|', ':', '-':
-		default:
-			return false
-		}
-	}
-	_, ok := parseDelimiterRow(text)
+	var alignBuf [8]token.Align
+	_, ok := parseDelimiterCells(alignBuf[:0], line.Text)
 	return ok
 }
 
@@ -162,13 +156,15 @@ func continueTable(s *parser.BlockState, in parser.Line) bool {
 
 // finaliseTable expands the buffered rows into the container/leaf event stream
 // when the table closes. lines[0] is the header; the rest are body rows.
-func finaliseTable(s *parser.BlockState, lines []string, scratch tableScratch) {
+func finaliseTable(s *parser.BlockState, lines []string, scratch any) {
 	if len(lines) == 0 {
 		return
 	}
 	if s.TracksSource() {
-		body, rest := partitionRows(lines[1:], len(scratch.aligns))
-		finalisePositionedTable(s, lines[0], body, rest, scratch.aligns)
+		var alignBuf [3]token.Align
+		aligns := unpackTableScratch(alignBuf[:0], scratch)
+		body, rest := partitionRows(lines[1:], len(aligns))
+		finalisePositionedTable(s, lines[0], body, rest, aligns)
 		return
 	}
 	previewTable(lines, scratch, tablePreview{}, true, s.Emit)
@@ -179,22 +175,26 @@ type tablePreview struct {
 	budget                  int
 }
 
-func previewTable(lines []string, scratch tableScratch, state tablePreview, final bool, yield func(token.BlockEvent)) (int, tablePreview) {
+func previewTable(lines []string, scratch any, state tablePreview, final bool, yield func(token.BlockEvent)) (int, tablePreview) {
 	emit := func(op token.BlockOp, tag token.Tag) {
 		yield(token.BlockEvent{Type: op, Container: token.CustomContainer, Tag: tag})
 	}
+	var alignBuf [3]token.Align
+	aligns := unpackTableScratch(alignBuf[:0], scratch)
+	var cellBuf [8]string
 	i := 0
 	if !state.header && len(lines) > 0 {
 		emit(token.OpenBlock, tableTag)
 		emit(token.OpenBlock, tableHeadTag)
-		emitRow(yield, lines[0], scratch.aligns, true)
+		cells := splitRow(cellBuf[:0], lines[0])
+		emitRowCells(yield, cells, aligns, true)
 		emit(token.CloseBlock, tableHeadTag)
 		state.header, state.budget = true, maxAutocompletedCells
 		i++
 	}
 	for !state.exhausted && i < len(lines) {
-		row := lines[i]
-		state.budget -= max(0, len(scratch.aligns)-countCells(row))
+		cells := splitRow(cellBuf[:0], lines[i])
+		state.budget -= max(0, len(aligns)-len(cells))
 		if state.budget < 0 {
 			state.exhausted = true
 			break
@@ -203,7 +203,7 @@ func previewTable(lines []string, scratch tableScratch, state tablePreview, fina
 			emit(token.OpenBlock, tableBodyTag)
 			state.body = true
 		}
-		emitRow(yield, row, scratch.aligns, false)
+		emitRowCells(yield, cells, aligns, false)
 		i++
 	}
 	if final && state.header {
@@ -263,9 +263,8 @@ func remainderEvent(lines []string) token.BlockEvent {
 // short rows. It matches cmark-gfm's limit and is far above any real table.
 const maxAutocompletedCells = 0x80000
 
-func emitRow(yield func(token.BlockEvent), row string, aligns []token.Align, header bool) {
+func emitRowCells(yield func(token.BlockEvent), cells []string, aligns []token.Align, header bool) {
 	yield(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableRowTag})
-	cells := splitRow(nil, row)
 	for i, align := range aligns {
 		// Ignore surplus cells and pad short rows to the header width.
 		var cell string
@@ -304,7 +303,15 @@ func splitRow(dst []string, row string) []string {
 // trimSpaceTab drops leading and trailing spaces and tabs. cmark-gfm's cell
 // trim is that set, not Unicode spaces: a form feed is cell text.
 func trimSpaceTab(s string) string {
-	return strings.Trim(s, " \t")
+	start := 0
+	for start < len(s) && (s[start] == ' ' || s[start] == '\t') {
+		start++
+	}
+	end := len(s)
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t') {
+		end--
+	}
+	return s[start:end]
 }
 
 // unescapePipes drops the backslash from each escaped pipe so a cell can
@@ -359,7 +366,8 @@ func openTable(s *parser.BlockState, line string) bool {
 	if trimSpaceTab(header) == "|" {
 		return false
 	}
-	aligns, ok := parseDelimiterRow(line)
+	var alignBuf [8]token.Align
+	aligns, ok := parseDelimiterRow(alignBuf[:0], line)
 	if !ok {
 		return false
 	}
@@ -370,30 +378,90 @@ func openTable(s *parser.BlockState, line string) bool {
 		return false
 	}
 	// Absorb the header line, then accumulate body rows onto it.
-	parser.PromoteParagraph(s, tableTag, tableScratch{aligns: aligns})
+	parser.PromoteParagraph(s, tableTag, packTableScratch(aligns))
 	return true
+}
+
+// packTableScratch encodes 1–3 column alignments into a compact uint8
+// (0..3 for 1 col, 4..19 for 2 cols, 20..83 for 3 cols) so boxing into any
+// uses Go's staticuint64s table with zero heap allocations. Tables with 4 or
+// more columns fall back to tableScratch.
+func packTableScratch(aligns []token.Align) any {
+	switch len(aligns) {
+	case 1:
+		return uint8(aligns[0])
+	case 2:
+		return uint8(4 + uint8(aligns[0]) + uint8(aligns[1])<<2)
+	case 3:
+		return uint8(20 + uint8(aligns[0]) + uint8(aligns[1])<<2 + uint8(aligns[2])<<4)
+	default:
+		return tableScratch{aligns: slices.Clone(aligns)}
+	}
+}
+
+func unpackTableScratch(dst []token.Align, scratch any) []token.Align {
+	switch v := scratch.(type) {
+	case uint8:
+		switch {
+		case v < 4:
+			return append(dst, token.Align(v))
+		case v < 20:
+			c := v - 4
+			return append(dst, token.Align(c&3), token.Align((c>>2)&3))
+		case v < 84:
+			c := v - 20
+			return append(dst, token.Align(c&3), token.Align((c>>2)&3), token.Align((c>>4)&3))
+		default:
+			return dst
+		}
+	case tableScratch:
+		return v.aligns
+	default:
+		return nil
+	}
 }
 
 // parseDelimiterRow recognises `| --- | :-: | ---: |` and a one-cell row with
 // no pipe (`:--`, `-- `). A line of only hyphens is a setext underline or a
-// thematic break, not a delimiter.
-func parseDelimiterRow(line string) ([]token.Align, bool) {
-	if !strings.ContainsRune(line, '-') || onlyHyphens(line) || delimiterIndent(line) > 3 {
-		return nil, false
+// thematic break, not a delimiter. It appends column alignments into dst.
+func parseDelimiterRow(dst []token.Align, line string) ([]token.Align, bool) {
+	if !isDelimiterRowCandidate(line) {
+		return dst, false
 	}
-	cells := splitRow(nil, line)
-	aligns := make([]token.Align, 0, len(cells))
+	return parseDelimiterCells(dst, line)
+}
+
+func isDelimiterRowCandidate(line string) bool {
+	if delimiterIndent(line) > 3 || strings.IndexByte(line, '-') < 0 || onlyHyphens(line) {
+		return false
+	}
+	// Anything outside the delimiter alphabet is ordinary paragraph text.
+	// Rejecting it here avoids splitting "- item" into cells.
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ' ', '\t', '\v', '\f', '|', ':', '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func parseDelimiterCells(dst []token.Align, line string) ([]token.Align, bool) {
+	var cellBuf [8]string
+	cells := splitRow(cellBuf[:0], line)
+	startLen := len(dst)
 	for _, c := range cells {
 		a, ok := parseDelimiterCell(c)
 		if !ok {
-			return nil, false
+			return dst, false
 		}
-		aligns = append(aligns, a)
+		dst = append(dst, a)
 	}
-	if len(aligns) == 0 {
-		return nil, false
+	if len(dst) == startLen {
+		return dst, false
 	}
-	return aligns, true
+	return dst, true
 }
 
 // delimiterIndent is the leading space/tab width. Four or more columns is

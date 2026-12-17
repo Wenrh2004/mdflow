@@ -32,12 +32,10 @@ func StripBlockquoteMarker(line Line) (Line, bool) {
 }
 
 func stripBlockquoteMarkerLine(line blockLine) (blockLine, bool) {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	rest, _, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return line, false
 	}
-	rest := line.consumeIndent(ind)
-	var ok bool
 	if rest, ok = rest.consumeByte('>'); !ok {
 		return line, false
 	}
@@ -57,11 +55,10 @@ type listMarkerInfo struct {
 }
 
 func parseListMarkerLine(line blockLine) (listMarkerInfo, bool) {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	r, _, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return listMarkerInfo{}, false
 	}
-	r := line.consumeIndent(ind)
 	if marker, ok := r.peek(); ok && (marker == '-' || marker == '*' || marker == '+') {
 		afterMarker, _ := r.consumeByte(marker)
 		return finishListMarker(line, afterMarker, listMarkerInfo{marker: marker})
@@ -84,22 +81,23 @@ func parseListMarkerLine(line blockLine) (listMarkerInfo, bool) {
 }
 
 func finishListMarker(original, afterMarker blockLine, info listMarkerInfo) (listMarkerInfo, bool) {
-	padding := afterMarker.leadingIndent()
-	if afterMarker.blank() {
+	rest, padding, _ := afterMarker.leadRest()
+	if rest.off >= len(rest.raw) {
 		// An empty item always acts as if the marker had one following space,
 		// regardless of how much trailing whitespace the source contains.
 		info.blank = true
 		info.width = afterMarker.column - original.column + 1
-		info.rest = afterMarker.consumeIndent(padding)
+		info.rest = rest
 		return info, true
 	}
 	if padding == 0 {
 		return listMarkerInfo{}, false
 	}
 	if padding > 4 {
-		padding = 1
+		info.rest = afterMarker.consumeIndent(1)
+	} else {
+		info.rest = rest
 	}
-	info.rest = afterMarker.consumeIndent(padding)
 	info.width = info.rest.column - original.column
 	return info, true
 }
@@ -127,11 +125,10 @@ func thematicSuffixStart(raw string) int {
 }
 
 func isThematicBreakBlockLine(line blockLine) bool {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	rest, _, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return false
 	}
-	rest := line.consumeIndent(ind)
 	s := rest.trimRightSpaceTab()
 	if s == "" {
 		return false
@@ -158,11 +155,10 @@ func isThematicBreakBlockLine(line blockLine) bool {
 
 // parseSetextUnderlineLine recognises `===` (h1) and `---` (h2) underlines.
 func parseSetextUnderlineLine(line blockLine) (int, bool) {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	rest, _, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return 0, false
 	}
-	rest := line.consumeIndent(ind)
 	r := rest.trimRightSpaceTab()
 	if r == "" {
 		return 0, false
@@ -183,12 +179,14 @@ func parseSetextUnderlineLine(line blockLine) (int, bool) {
 }
 
 func parseATXHeadingLine(line blockLine) (level int, content string, ok bool) {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	rest, _, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return 0, "", false
 	}
-	rest := line.consumeIndent(ind)
-	r := rest.Text()
+	return parseATXHeadingText(rest.Text())
+}
+
+func parseATXHeadingText(r string) (level int, content string, ok bool) {
 	n := 0
 	for n < len(r) && r[n] == '#' {
 		n++
@@ -213,11 +211,10 @@ func parseATXHeadingLine(line blockLine) (level int, content string, ok bool) {
 }
 
 func parseFenceOpenLine(line blockLine) (ch byte, length, indent int, info string, ok bool) {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	restLine, ind, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return 0, 0, 0, "", false
 	}
-	restLine := line.consumeIndent(ind)
 	r := restLine.Text()
 	if len(r) < 3 || (r[0] != '`' && r[0] != '~') {
 		return 0, 0, 0, "", false

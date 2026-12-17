@@ -1,6 +1,7 @@
 package mdflow
 
 import (
+	"io"
 	"strings"
 	"testing"
 )
@@ -62,5 +63,23 @@ func TestClosedStreamsDropHeadingState(t *testing.T) {
 	s.Finish()
 	if s.ids.seen != nil || s.stream.ids.seen != nil {
 		t.Fatal("closed streams retained heading fragments")
+	}
+}
+
+func TestWriterBoundsDeltaStorage(t *testing.T) {
+	w := New().NewWriter(io.Discard)
+	for _, src := range []string{"# " + strings.Repeat("a", 128<<10) + "\n", "# small\n"} {
+		if _, err := w.WriteString(src); err != nil {
+			t.Fatal(err)
+		}
+		if w.delta.Len() != 0 || w.delta.Cap() > 64<<10 {
+			t.Fatalf("retained delta len=%d cap=%d", w.delta.Len(), w.delta.Cap())
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if w.delta != nil || w.s != nil || w.w != nil {
+		t.Fatal("closed writer retained document state")
 	}
 }

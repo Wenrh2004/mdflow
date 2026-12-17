@@ -77,8 +77,6 @@ func (p *Parser) drivePositions(ctx context.Context, src string, lines func(stri
 	bp := p.borrow()
 	defer p.release(bp)
 	blocks := bp.(drive.Positionable).WithSourcePositions()
-	driver := newBatchDriver(blocks, src)
-	defer driver.Release()
 
 	// A container's opening event needs its final end. Buffer the open
 	// container's events until it closes, keeping the shared ranges by pointer.
@@ -132,6 +130,12 @@ func (p *Parser) drivePositions(ctx context.Context, src string, lines func(stri
 			})
 		}
 	}
+	drivePositioned(ctx, src, blocks, lines, emit)
+}
+
+func drivePositioned(ctx context.Context, src string, blocks drive.Positioned, lines func(string, func(string, int, int) bool) bool, emit documentEmitter) {
+	driver := newBatchDriver(blocks, src)
+	defer driver.Release()
 	if lines(src, func(line string, start, end int) bool {
 		if ctx.Err() != nil {
 			return false

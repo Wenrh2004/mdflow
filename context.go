@@ -2,7 +2,9 @@ package mdflow
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"iter"
 	"strings"
@@ -40,21 +42,39 @@ const ctxCheckLines = 1 << 10
 // the HTML rendered up to that point together with ctx.Err().
 func (p *Parser) HTMLContext(ctx context.Context, src string) (string, error) {
 	var b strings.Builder
-	b.Grow(len(src) + len(src)/2)
+	b.Grow(htmlCapHint(src))
 	err := p.renderToContext(ctx, &b, src)
 	return b.String(), err
 }
 
-// RenderContext is [Parser.Render] with cancellation.
+// RenderContext is [Parser.Render] with cancellation. If writing fails
+// while the context is cancelled, the returned error wraps both errors.
 func (p *Parser) RenderContext(ctx context.Context, w io.Writer, src string) error {
-	if bw, ok := w.(renderer.Writer); ok {
-		return p.renderToContext(ctx, bw, src)
+	switch dst := w.(type) {
+	case *strings.Builder:
+		return p.renderToContext(ctx, dst, src)
+	case *bytes.Buffer:
+		return p.renderToContext(ctx, dst, src)
 	}
-	bw := bufio.NewWriter(w)
-	if err := p.renderToContext(ctx, bw, src); err != nil {
-		return err
+	dst, ok := w.(renderer.Writer)
+	var buffered *bufio.Writer
+	if !ok {
+		buffered = bufio.NewWriter(w)
+		dst = buffered
 	}
-	return bw.Flush()
+	out := renderSink{dst: dst}
+	ctxErr := p.renderToContext(ctx, &out, src)
+	if ctxErr == nil && out.err == nil && buffered != nil {
+		out.err = buffered.Flush()
+		ctxErr = ctx.Err()
+	}
+	if out.err == nil {
+		return ctxErr
+	}
+	if ctxErr != nil {
+		return errors.Join(out.err, ctxErr)
+	}
+	return out.err
 }
 
 // TextContext is [Parser.Text] with cancellation.
@@ -72,7 +92,35 @@ func (p *Parser) HeadingsContext(ctx context.Context, src string) ([]Heading, er
 // CodeBlocksContext is [Parser.CodeBlocks] with cancellation. Once ctx is
 // done the sequence stops yielding. Read ctx.Err after iteration for the reason.
 func (p *Parser) CodeBlocksContext(ctx context.Context, src string) iter.Seq[CodeBlock] {
-	return codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))
+	// Positioned events wait for enclosing ranges to close. Keep those
+	// cancellation points even when a code leaf is complete earlier.
+	if p.chain != nil || ctx.Done() != nil {
+		return codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))
+	}
+	return func(yield func(CodeBlock) bool) {
+		bp := p.borrow()
+		blocks := bp.(drive.Positionable).WithBlockPositions()
+		if blocks == nil {
+			p.release(bp)
+			codeBlocks(ctx, p.EventsWithPositionsContext(ctx, src))(yield)
+			return
+		}
+		defer p.release(bp)
+		// Code blocks are complete leaves. Their parent ranges can still be
+		// open, so avoid buffering the containing list or quote.
+		drivePositioned(ctx, src, blocks, drive.EachSourceLine, func(ev token.BlockEvent, _ []token.Inline) bool {
+			source := blocks.TakeSource(ev)
+			if ev.Type != token.LeafBlock || ev.Leaf.Node != token.CodeBlock {
+				return true
+			}
+			lang, meta := splitInfo(ev.Leaf.Info)
+			block := CodeBlock{Language: lang, Info: ev.Leaf.Info, Meta: meta, Source: Range(source.Range)}
+			if ev.Leaf.Literal {
+				block.Body = ev.Leaf.Content
+			}
+			return ctx.Err() == nil && yield(block)
+		})
+	}
 }
 
 // TablesContext is [Parser.Tables] with cancellation, on the same terms as

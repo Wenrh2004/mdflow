@@ -1,6 +1,9 @@
 package table_test
 
 import (
+	"bytes"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,5 +245,155 @@ func TestPromotedHeaderRegistersLeadingDefinitions(t *testing.T) {
 		if got := s.Feed(src[:i]) + s.Feed(src[i:]) + s.Finish(); got != want {
 			t.Fatalf("split at %d: got %q", i, got)
 		}
+	}
+}
+
+func TestTableScratchAndStreamingParity(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{"1 col default", "| a |\n| --- |\n| 1 |\n"},
+		{"1 col left", "| a |\n| :--- |\n| 1 |\n"},
+		{"1 col centre", "| a |\n| :---: |\n| 1 |\n"},
+		{"1 col right", "| a |\n| ---: |\n| 1 |\n"},
+		{"2 cols mixed", "| a | b |\n| :--- | ---: |\n| 1 | 2 |\n| 3 | 4 |\n"},
+		{"3 cols all", "| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |\n| 4 |\n"},
+		{"4 cols fallback", "| a | b | c | d |\n| --- | :--- | :---: | ---: |\n| 1 | 2 | 3 | 4 |\n| 5 | 6 |\n"},
+		{"10 cols beyond stack buf", "| c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7 | c8 | c9 |\n| --- | :--- | :---: | ---: | --- | :--- | :---: | ---: | --- | :--- |\n| 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |\n"},
+	}
+
+	p := newParser()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := p.HTML(tc.src)
+
+			// Positioned path exercises finalisePositionedTable.
+			pos := slices.Collect(p.EventsWithPositions(tc.src))
+			plain := slices.Collect(p.Events(tc.src))
+			if len(pos) != len(plain) {
+				t.Fatalf("EventsWithPositions len=%d, Events len=%d", len(pos), len(plain))
+			}
+
+			// Stream.Provisional exercises BlockState.Clone + finaliseTable.
+			st := p.Stream(mdflow.SpeculativeTail())
+			var streamOut strings.Builder
+			for _, line := range strings.SplitAfter(tc.src, "\n") {
+				if line == "" {
+					continue
+				}
+				streamOut.WriteString(st.Feed(line))
+				_ = st.Provisional()
+			}
+			streamOut.WriteString(st.Finish())
+			if got := streamOut.String(); got != want {
+				t.Fatalf("Stream mismatch\n got: %q\nwant: %q", got, want)
+			}
+
+			// PatchStream exercises previewTable incrementally and PatchClone.
+			ps := p.PatchStream()
+			var ops []mdflow.Patch
+			for _, line := range strings.SplitAfter(tc.src, "\n") {
+				if line == "" {
+					continue
+				}
+				ops = append(ops, ps.Feed(line)...)
+				_ = ps.Stream().Provisional()
+			}
+			ops = append(ops, ps.Finish()...)
+			if got := mdflow.ApplyPatches(ops); got != want {
+				t.Fatalf("PatchStream mismatch\n got: %q\nwant: %q", got, want)
+			}
+		})
+	}
+
+	t.Run("all 1-3 col uint8 encodings", func(t *testing.T) {
+		delims := []string{"---", ":---", ":---:", "---:"}
+		wantAttrs := []string{"", ` align="left"`, ` align="center"`, ` align="right"`}
+
+		checkCols := func(cols []int) {
+			var hdr, dlm, row strings.Builder
+			hdr.WriteByte('|')
+			dlm.WriteByte('|')
+			row.WriteByte('|')
+			for i, c := range cols {
+				hdr.WriteString(" h")
+				hdr.WriteByte(byte('0' + i))
+				hdr.WriteString(" |")
+				dlm.WriteByte(' ')
+				dlm.WriteString(delims[c])
+				dlm.WriteString(" |")
+				row.WriteString(" r")
+				row.WriteByte(byte('0' + i))
+				row.WriteString(" |")
+			}
+			src := hdr.String() + "\n" + dlm.String() + "\n" + row.String() + "\n"
+			got := p.HTML(src)
+			for i, c := range cols {
+				wantTH := "<th" + wantAttrs[c] + ">h" + string(byte('0'+i)) + "</th>"
+				wantTD := "<td" + wantAttrs[c] + ">r" + string(byte('0'+i)) + "</td>"
+				if !strings.Contains(got, wantTH) || !strings.Contains(got, wantTD) {
+					t.Fatalf("cols=%v: missing %q/%q in %q", cols, wantTH, wantTD, got)
+				}
+			}
+
+			// Verify PatchStream incremental preview matches batch HTML.
+			ps := p.PatchStream()
+			var ops []mdflow.Patch
+			for _, line := range strings.SplitAfter(src, "\n") {
+				if line != "" {
+					ops = append(ops, ps.Feed(line)...)
+				}
+			}
+			ops = append(ops, ps.Finish()...)
+			if patched := mdflow.ApplyPatches(ops); patched != got {
+				t.Fatalf("cols=%v: PatchStream mismatch\n got: %q\nwant: %q", cols, patched, got)
+			}
+		}
+
+		for a := range 4 {
+			checkCols([]int{a})
+			for b := range 4 {
+				checkCols([]int{a, b})
+				for c := range 4 {
+					checkCols([]int{a, b, c})
+				}
+			}
+		}
+	})
+}
+
+func TestTableAllocsPerRun(t *testing.T) {
+	p := newParser()
+	var buf bytes.Buffer
+	buf.Grow(1024)
+
+	minAllocs := func(src string) float64 {
+		best := math.Inf(1)
+		for range 40 {
+			// Warm up pooled parser/inline state; under -race sync.Pool drops
+			// entries at random, so the minimum isolates per-table allocations.
+			buf.Reset()
+			_ = p.Render(&buf, src)
+			if a := testing.AllocsPerRun(1, func() {
+				buf.Reset()
+				_ = p.Render(&buf, src)
+			}); a < best {
+				best = a
+			}
+		}
+		return best
+	}
+
+	c1 := minAllocs("| a |\n| :--- |\n| 1 |\n")
+	c2 := minAllocs("| a | b |\n| :--- | ---: |\n| 1 | 2 |\n")
+	c3 := minAllocs("| a | b | c |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |\n")
+	c4 := minAllocs("| a | b | c | d |\n| --- | :--- | :---: | ---: |\n| 1 | 2 | 3 | 4 |\n")
+	t.Logf("min allocs: 1-col=%.0f 2-col=%.0f 3-col=%.0f 4-col=%.0f", c1, c2, c3, c4)
+	if c1 != c2 || c2 != c3 {
+		t.Fatalf("1–3 col allocs should match (0 table scratch allocs): 1=%.0f 2=%.0f 3=%.0f", c1, c2, c3)
+	}
+	if c4 != c3+2 {
+		t.Fatalf("4-col fallback should add exactly 2 allocs (slice clone + scratch box): 3-col=%.0f 4-col=%.0f", c3, c4)
 	}
 }

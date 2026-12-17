@@ -1,6 +1,7 @@
 package mdflow_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -128,6 +129,78 @@ func TestPatchProtocol(t *testing.T) {
 			t.Fatalf("unmarshal %s = %+v, %v", data, decoded, err)
 		}
 	}
+}
+
+func TestPatchJSON(t *testing.T) {
+	// encoding/json can spell an invalid byte as \ufffd or as a literal
+	// replacement character. Match the active encoder's spelling exactly.
+	replacement, err := json.Marshal("\xff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		op   mdflow.Patch
+		want string
+	}{
+		{mdflow.Patch{}, `{"op":"","id":0}`},
+		{mdflow.Patch{Op: mdflow.PatchOpOpen, Kind: "list", Attrs: mdflow.Attrs{Tight: new(true), Ordered: true}},
+			`{"op":"open","kind":"list","attrs":{"tight":true,"ordered":true},"id":0}`},
+		{mdflow.Patch{Op: mdflow.PatchOpOpen, ID: 1, Kind: "heading", Attrs: mdflow.Attrs{Level: 2, ID: "a&b"}},
+			`{"op":"open","kind":"heading","attrs":{"level":2,"id":"a\u0026b"},"id":1}`},
+		{mdflow.Patch{Op: mdflow.PatchOpPatch, ID: 3, Attrs: mdflow.Attrs{Tight: new(false)}},
+			`{"op":"patch","attrs":{"tight":false},"id":3}`},
+		{mdflow.Patch{Op: mdflow.PatchOpAppend, HTML: "<&>\n\"\u2028\u2029"},
+			`{"op":"append","html":"\u003c\u0026\u003e\n\"\u2028\u2029","id":0}`},
+		{mdflow.Patch{Op: mdflow.PatchOpAppend, HTML: "\xff"},
+			`{"op":"append","html":` + string(replacement) + `,"id":0}`},
+		{mdflow.Patch{Op: mdflow.PatchOpClose, ID: 3}, `{"op":"close","id":3}`},
+		{mdflow.Patch{Op: mdflow.PatchOpReplaceTail, ID: 9, HTML: "tail"}, `{"op":"replaceTail","html":"tail"}`},
+		{mdflow.Patch{Op: "other", ID: -1, Kind: "custom", Attrs: mdflow.Attrs{Tag: "x"}, HTML: "body"},
+			`{"op":"other","kind":"custom","attrs":{"tag":"x"},"html":"body","id":-1}`},
+	}
+	ops := make([]mdflow.Patch, len(cases))
+	want := make([]string, len(cases))
+	for i, tc := range cases {
+		data, err := tc.op.MarshalJSON()
+		if err != nil || string(data) != tc.want {
+			t.Fatalf("MarshalJSON(%+v) = %s, %v, want %s", tc.op, data, err, tc.want)
+		}
+		ops[i], want[i] = tc.op, tc.want
+	}
+	check := func(ops []mdflow.Patch, want string) {
+		t.Helper()
+		standard, err := json.Marshal(ops)
+		if err != nil || string(standard) != want {
+			t.Fatalf("json.Marshal(%+v) = %s, %v, want %s", ops, standard, err, want)
+		}
+		data, err := mdflow.MarshalPatches(ops)
+		if err != nil || string(data) != want {
+			t.Fatalf("MarshalPatches(%+v) = %s, %v, want %s", ops, data, err, want)
+		}
+	}
+	check(nil, "null")
+	check([]mdflow.Patch{}, "[]")
+	check(ops, "["+strings.Join(want, ",")+"]")
+}
+
+func TestMarshalPatchesMatchesJSON(t *testing.T) {
+	check := func(ops []mdflow.Patch) {
+		t.Helper()
+		want, err := json.Marshal(ops)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := mdflow.MarshalPatches(ops)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("MarshalPatches(%+v) = %s, %v, want %s", ops, got, err, want)
+		}
+	}
+	s := mdflow.New().PatchStream()
+	for _, chunk := range []string{"Title here ", "& more\n---\n\n", "- one\n- two\n", "\n- three\n\n", "Code *unfinished"} {
+		check(s.Feed(chunk))
+		check(s.Provisional())
+	}
+	check(s.Finish())
 }
 
 func TestPatchProvisionalReclassification(t *testing.T) {

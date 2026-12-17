@@ -23,16 +23,15 @@ import (
 //
 // statePool recycles InlineState (including its scratch arrays), so a document
 // with hundreds of leaf blocks shares a handful of buffers instead of
-// allocating per block. triggers is the bitmap of bytes that can start an
-// inline construct; the scanner stops on them. blocksFastPath is the subset
-// that disables the no-markup fast path. A [FastPathBypass] rule does not set
-// those bits; a byte shared with any other rule still does. bypass holds the
-// probes used when no blocksFastPath byte is present.
+// allocating per block. fixedTriggers stops the scanner unconditionally.
+// A [TriggerFinder] supplies the remaining candidate offsets on demand.
+// blocksFastPath and bypass decide whether the entire leaf can skip parsing.
 type InlineRules struct {
 	rules            [256][]InlineRule // dense: indexed per input byte on the hot loop
 	post             []inlinePost
-	triggers         [256]bool
-	blocksFastPath   [256]bool
+	fixedTriggers    [256]bool
+	finder           TriggerFinder
+	blocksFastPath   [256]uint8
 	bypass           []FastPathBypass
 	emphasisFlanking EmphasisFlanking
 	emphasisPolicy   EmphasisPolicy
@@ -54,16 +53,14 @@ func (p *InlineRules) ParseContext(src string, context token.InlineContext) []to
 }
 
 // parse is Parse with a deterministic work count for delimiter and bracket
-// processing. The count is private: it is a complexity-test seam, not API.
+// processing. The public entry point is [InlineRules.ParseWork].
 func (p *InlineRules) parse(src string) ([]token.Inline, int) {
 	return p.parseContext(src, 0)
 }
 
 // ParseWork parses src and returns its inline tokens together with a
-// deterministic work count: the number of delimiter- and bracket-processing
-// steps the single-pass scan took. The count is machine-independent — it is a
-// complexity-regression seam, not a performance measurement. It lets a rule in
-// another module hold its own scanner to the standard the built-ins meet:
+// deterministic work count for delimiters, brackets and rule scans. A rule
+// in another module can check complexity independently of machine speed:
 // feed a growing pathological input through a rule-enabled InlineRules and
 // assert the count stays linear in input size. References are treated as
 // sealed, so an undefined label resolves to literal text rather than pausing.
@@ -126,55 +123,95 @@ func (p *InlineRules) acquireInlineState(src string, context token.InlineContext
 	if s == nil {
 		s = &InlineState{}
 	}
-	clear(s.memos)
-	items := s.items[:0]
-	delimiters := s.delimiters[:0]
-	brackets := s.brackets[:0]
-	text := s.text[:0]
-	memos := s.memos[:0]
-	bare := s.bareLinkDest
-	bare.ready = false
-	backticks := s.backticks
-	*s = InlineState{
-		src:           src,
-		parser:        p,
-		items:         items,
+	next := len(src)
+	if p.finder != nil {
+		next = -1
+	}
+	s.inlineScalars = inlineScalars{
+		nextTrigger:   next,
 		head:          noInlineIndex,
 		tail:          noInlineIndex,
-		delimiters:    delimiters,
 		delimiterHead: noInlineIndex,
 		delimiterTail: noInlineIndex,
-		brackets:      brackets,
 		bracketTop:    noInlineIndex,
 		inactiveLinks: noInlineIndex,
 		imageBangAt:   noInlineIndex,
-		bareLinkDest:  bare,
-		backticks:     backticks,
-		text:          text,
+		autolink:      autolinkScanCache{close: noInlineIndex},
 		textFrom:      -1,
 		context:       context,
-		memos:         memos,
-		refs:          refs,
-		document:      document,
 	}
-	s.autolink.reset()
-	s.backticks.reset()
+	s.src = src
+	// Guard pointer writes to skip redundant GC write barriers on pooled states.
+	if s.parser != p {
+		s.parser = p
+	}
+	if len(s.items) > 0 {
+		clear(s.items)
+		s.items = s.items[:0]
+	}
+	s.delimiters = s.delimiters[:0]
+	s.brackets = s.brackets[:0]
+	s.bareLinkEnds = s.bareLinkEnds[:0]
+	s.backticks.frontier = 0
+	if len(s.backticks.byLength) > 0 {
+		clear(s.backticks.byLength)
+	}
+	s.text = s.text[:0]
+	if len(s.memos) > 0 {
+		clear(s.memos)
+		s.memos = s.memos[:0]
+	}
+	if s.refs != refs {
+		s.refs = refs
+	}
+	if s.document != document {
+		s.document = document
+	}
+	if s.positions != nil {
+		s.positions = nil
+	}
+	if s.parsedTextStarts != nil {
+		s.parsedTextStarts = nil
+	}
+	if s.pending != (pendingReference{}) {
+		s.pending = pendingReference{}
+	}
+	if s.spanScan != nil {
+		s.spanScan = nil
+	}
 	return s
+}
+
+// Keep the fixed-trigger check inlinable for dense markup. A stale candidate
+// must be refreshed before rule dispatch so a hidden span can share the search.
+func (s *InlineState) literalEnd() int {
+	if s.pos <= s.nextTrigger && s.parser.fixedTriggers[s.src[s.pos]] {
+		return s.pos
+	}
+	return s.scanLiteral()
+}
+
+func (s *InlineState) scanLiteral() int {
+	if s.pos > s.nextTrigger {
+		next, work := s.parser.finder.NextTrigger(s.src, s.pos)
+		s.work += work
+		s.nextTrigger = max(s.pos, min(next, len(s.src)))
+	}
+	fixed := &s.parser.fixedTriggers
+	end := s.pos
+	for end < s.nextTrigger && !fixed[s.src[end]] {
+		end++
+	}
+	return end
 }
 
 func runInlineState(s *InlineState) bool {
 	if s.waiting && !s.resumePending() {
 		return false
 	}
-	rules, triggers := &s.parser.rules, &s.parser.triggers
+	rules := &s.parser.rules
 	for s.pos < len(s.src) {
-		// Bytes no rule is registered for are literal text. Copy the whole run
-		// at once instead of consulting the rule table byte by byte.
-		if !triggers[s.src[s.pos]] {
-			end := s.pos + 1
-			for end < len(s.src) && !triggers[s.src[end]] {
-				end++
-			}
+		if end := s.literalEnd(); end > s.pos {
 			s.addSource(s.pos, end)
 			s.pos = end
 			continue
@@ -226,7 +263,10 @@ func releaseInlineState(s *InlineState) {
 	s.context = 0
 	s.refs = nil
 	s.document = nil
-	s.positions = nil
+	if pos := s.positions; pos != nil {
+		pos.reset()
+		s.spareSource, s.positions = pos, nil
+	}
 	s.parsedTextStarts = nil
 	s.speculative = false
 	s.waiting = false
@@ -309,14 +349,17 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 	}
 	source := c.state
 	cloned := *source
+	cloned.spareSource = nil
+	if source.positions != nil {
+		cloned.positions = source.positions.clone()
+	}
 	cloned.items = append([]inlineItem(nil), source.items...)
 	cloned.delimiters = append([]delimiter(nil), source.delimiters...)
 	cloned.brackets = append([]bracket(nil), source.brackets...)
 	cloned.text = append([]byte(nil), source.text...)
 	cloned.parsedTextStarts = maps.Clone(source.parsedTextStarts)
-	cloned.bareLinkDest.parenClose = append([]int(nil), source.bareLinkDest.parenClose...)
-	cloned.bareLinkDest.end = append([]int(nil), source.bareLinkDest.end...)
-	cloned.bareLinkDest.stack = append([]int(nil), source.bareLinkDest.stack...)
+	// Rebuild the lexical index only if the remaining input has overlapping links.
+	cloned.bareLinkEnds = nil
 	cloned.backticks = source.backticks.clone()
 	cloned.memos = append([]inlineMemoSlot(nil), source.memos...)
 	for i := range cloned.memos {
@@ -334,14 +377,21 @@ func (c *inlineCursor) cloneFor(block *BlockState) *inlineCursor {
 
 // IsTrigger reports whether b can start an inline rule. The rule may still
 // decline after inspecting the rest of the input.
-func (p *InlineRules) IsTrigger(b byte) bool { return p.triggers[b] }
+func (p *InlineRules) IsTrigger(b byte) bool { return len(p.rules[b]) != 0 }
 
 // hasTrigger reports whether src must take the slow inline scanner.
 // Ordinary trigger bytes do. A FastPathBypass rule's bytes do not, unless
 // its MightMatch says the leaf might contain a match.
 func (p *InlineRules) hasTrigger(src string) bool {
-	for i := 0; i < len(src); i++ {
-		if p.blocksFastPath[src[i]] {
+	tbl := &p.blocksFastPath
+	i := 0
+	for ; i+3 < len(src); i += 4 {
+		if tbl[src[i]]|tbl[src[i+1]]|tbl[src[i+2]]|tbl[src[i+3]] != 0 {
+			return true
+		}
+	}
+	for ; i < len(src); i++ {
+		if tbl[src[i]] != 0 {
 			return true
 		}
 	}
@@ -365,42 +415,24 @@ type InlineMemo interface {
 	CloneInlineMemo() InlineMemo
 }
 
-// InlineState is one inline parse's mutable state.
-type InlineState struct {
-	src           string
+type inlineScalars struct {
 	pos           int
-	parser        *InlineRules
-	items         []inlineItem // append-only arena addressed by stable integer indices
+	nextTrigger   int // next sparse start, retained while awaiting a reference
 	head          int
 	tail          int
-	delimiters    []delimiter // append-only delimiter-stack arena
 	delimiterHead int
 	delimiterTail int
-	brackets      []bracket
 	bracketTop    int
 	inactiveLinks int
 	imageBangAt   int
-	bareLinkDest  bareLinkDestinationCache
 	autolink      autolinkScanCache
-	backticks     backtickScanCache
 	imageDepth    int
 	work          int
-	text          []byte // text accumulator, reused across leaves via statePool
-	// textFrom and textEnd record that text is exactly src[textFrom:textEnd] —
-	// the usual case, prose copied through unchanged — so flush can hand out a
-	// substring of src instead of allocating a copy. textFrom < 0 means text was
-	// built from something else (an escape, a decoded entity, a rule's output).
+	// Pending text is either one borrowed source span or an owned buffer.
+	// A negative textFrom selects the buffer for transformed or disjoint text.
 	textFrom, textEnd int
 	context           token.InlineContext
-	memos             []inlineMemoSlot
-	refs              *referenceResolver
-	document          *documentState
-	positions         *inlineSource
-	// A text token returned by Parse can start after suppressed source syntax.
-	// Its address identifies that split when a rule passes the slice to EmitAll.
-	parsedTextStarts map[*token.Inline]bool
-	pending          pendingReference
-	waiting          bool
+	waiting           bool
 	// sealLocal forces an unresolved reference in this one parse to fall back to
 	// literal text, exactly as a sealed document would, without touching the
 	// shared resolver. It is how the streaming seal-undefined policy resolves a
@@ -408,7 +440,30 @@ type InlineState struct {
 	sealLocal       bool
 	hasTextBoundary bool
 	speculative     bool
-	spanScan        *spanScan // only set on an isolated scan of a hidden span
+	strongOpens     uint8 // saturates at 2 to guard flattenNestedStrong
+}
+
+// InlineState is one inline parse's mutable state.
+type InlineState struct {
+	inlineScalars
+	src          string
+	parser       *InlineRules
+	items        []inlineItem // append-only arena addressed by stable integer indices
+	delimiters   []delimiter  // append-only delimiter-stack arena
+	brackets     []bracket
+	bareLinkEnds []int
+	backticks    backtickScanCache
+	text         []byte
+	memos        []inlineMemoSlot
+	refs         *referenceResolver
+	document     *documentState
+	positions    *inlineSource
+	spareSource  *inlineSource // cleared scratch between positioned leaves
+	// A text token returned by Parse can start after suppressed source syntax.
+	// Its address identifies that split when a rule passes the slice to EmitAll.
+	parsedTextStarts map[*token.Inline]bool
+	pending          pendingReference
+	spanScan         *spanScan // only set on an isolated scan of a hidden span
 }
 
 type inlineMemoSlot struct {
@@ -498,28 +553,33 @@ func (s *InlineState) AddWork(n int) { s.work += n }
 
 // AddText folds literal text into the pending text token.
 func (s *InlineState) AddText(t string) {
-	s.textFrom = -1
+	s.materializeText()
 	s.text = append(s.text, t...)
 }
 
 // AddByte folds one literal byte into the pending text token.
 func (s *InlineState) AddByte(b byte) {
-	s.textFrom = -1
+	s.materializeText()
 	s.text = append(s.text, b)
 }
 
-// addSource folds src[from:to] into the pending text, remembering while the
-// pending text is still one contiguous run of the source.
+func (s *InlineState) materializeText() {
+	if s.textFrom < 0 {
+		return
+	}
+	s.text = append(s.text, s.src[s.textFrom:s.textEnd]...)
+	s.textFrom = -1
+}
+
 func (s *InlineState) addSource(from, to int) {
 	switch {
-	case len(s.text) == 0:
-		s.textFrom, s.textEnd = from, to
-	case s.textFrom >= 0 && s.textEnd == from && s.textFrom+len(s.text) == from:
+	case s.textFrom >= 0 && s.textEnd == from:
 		s.textEnd = to
+	case s.textFrom < 0 && len(s.text) == 0:
+		s.textFrom, s.textEnd = from, to
 	default:
-		s.textFrom = -1
+		s.AddText(s.src[from:to])
 	}
-	s.text = append(s.text, s.src[from:to]...)
 }
 
 // Emit settles the pending text, then appends one finished token.
@@ -567,48 +627,51 @@ func (s *InlineState) Parse(sub string) []token.Inline {
 }
 
 func (s *InlineState) flush() {
-	if len(s.text) > 0 {
-		text := ""
-		if s.textFrom >= 0 {
-			// The pending text is a prefix of one source run (trailing
-			// whitespace may have been trimmed off its end): alias it.
-			text = s.src[s.textFrom : s.textFrom+len(s.text)]
-		} else {
-			text = string(s.text)
-		}
+	var text string
+	if s.textFrom >= 0 {
+		text = s.src[s.textFrom:s.textEnd]
+	} else if len(s.text) != 0 {
+		text = string(s.text)
+	}
+	if text != "" {
 		s.appendItem(inlineItem{tok: token.Inline{Node: token.Text, Text: text}})
 	}
 	if p := s.positions; p != nil {
-		p.flush(s, len(s.items)-1)
+		p.flush(s, len(s.items)-1, len(text))
 	}
 	s.text = s.text[:0]
 	s.textFrom = -1
 }
 
-// trimTrailingWhitespace removes source whitespace that is insignificant at a
-// paragraph boundary. It returns the number of consecutive ASCII spaces at the
-// very end, which is what distinguishes a hard break from a soft one before a
-// line ending. Tabs are trimmed but never count toward the two-space spelling.
+// Tabs are trimmed but never count toward the two-space hard break.
 func (s *InlineState) trimTrailingWhitespace() int {
-	spaces := 0
-	for i := len(s.text) - 1; i >= 0 && s.text[i] == ' '; i-- {
-		spaces++
+	if s.textFrom >= 0 {
+		n, spaces := trimInlineSpace(s.src[s.textFrom:s.textEnd])
+		s.textEnd = s.textFrom + n
+		return spaces
 	}
-	for len(s.text) > 0 {
-		last := s.text[len(s.text)-1]
-		if last != ' ' && last != '\t' {
-			break
-		}
-		s.text = s.text[:len(s.text)-1]
-	}
+	n, spaces := trimInlineSpace(s.text)
+	s.text = s.text[:n]
 	return spaces
+}
+
+func trimInlineSpace[T string | []byte](text T) (end, spaces int) {
+	end = len(text)
+	for end > 0 && text[end-1] == ' ' {
+		end--
+	}
+	spaces = len(text) - end
+	for end > 0 && (text[end-1] == ' ' || text[end-1] == '\t') {
+		end--
+	}
+	return end, spaces
 }
 
 // addDelimiter records a pending emphasis run for the pairing pass.
 //
 // The literal fallback string is deliberately not materialised here: most runs
 // are either consumed by a pair or are short, so only genuinely leftover runs
-// pay for a strings.Repeat, in flattenItems.
+// materialise in flattenItems.
 func (s *InlineState) addDelimiter(ch byte, n int, canOpen, canClose bool) {
 	s.addDelimiterRun(ch, n, canOpen, canClose, token.NoTag, true)
 }
@@ -636,7 +699,7 @@ func (s *InlineState) MarkDelimiter(n int, tag token.Tag, speculativeClose bool)
 		canOpen, canClose = scanEmphasisFlanking(s.src, s.pos, n, ch, s.parser.emphasisPolicy)
 	}
 	if !canOpen && !canClose {
-		s.AddText(s.src[s.pos : s.pos+n])
+		s.addSource(s.pos, s.pos+n)
 		s.pos += n
 		return
 	}
@@ -742,6 +805,10 @@ func (s *InlineState) observeSettledToken(tok token.Inline) {
 		if !tok.Close && s.imageDepth == 0 && s.bracketTop != noInlineIndex {
 			s.inactiveLinks = max(s.inactiveLinks, s.bracketTop)
 		}
+	case token.Strong:
+		if !tok.Close && s.strongOpens < 2 {
+			s.strongOpens++
+		}
 	}
 }
 
@@ -830,7 +897,7 @@ func flattenItems(s *InlineState, dst []token.Inline) []token.Inline {
 			if item.delimiterLen > 0 {
 				out = append(out, token.Inline{
 					Node: token.Text,
-					Text: strings.Repeat(string(item.delimiterChar), item.delimiterLen),
+					Text: delimiterText(item.delimiterChar, item.delimiterLen),
 				})
 			}
 			continue
@@ -841,8 +908,18 @@ func flattenItems(s *InlineState, dst []token.Inline) []token.Inline {
 }
 
 func mergeAdjacentText(in []token.Inline) []token.Inline {
-	out := in[:0]
-	for i := 0; i < len(in); {
+	first := -1
+	for i := 1; i < len(in); i++ {
+		if in[i-1].Node == token.Text && in[i].Node == token.Text {
+			first = i - 1
+			break
+		}
+	}
+	if first < 0 {
+		return in
+	}
+	out := in[:first]
+	for i := first; i < len(in); {
 		if in[i].Node != token.Text {
 			out = append(out, in[i])
 			i++
@@ -873,6 +950,86 @@ func mergeAdjacentText(in []token.Inline) []token.Inline {
 	return out
 }
 
+const asciiBytes = "" +
+	"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
+	"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f" +
+	" !\"#$%&'()*+,-./0123456789:;<=>?" +
+	"@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_" +
+	"`abcdefghijklmnopqrstuvwxyz{|}~\x7f" +
+	"\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f" +
+	"\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f" +
+	"\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf" +
+	"\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf" +
+	"\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf" +
+	"\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf" +
+	"\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef" +
+	"\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff"
+
+func delimiterText(c byte, n int) string {
+	if n == 1 {
+		return asciiBytes[int(c) : int(c)+1]
+	}
+	if n <= 8 {
+		switch c {
+		case '*':
+			return "********"[:n]
+		case '_':
+			return "________"[:n]
+		case '~':
+			return "~~~~~~~~"[:n]
+		}
+	}
+	return strings.Repeat(asciiBytes[int(c):int(c)+1], n)
+}
+
+const (
+	asciiPunctBit uint8 = 1 << 0
+	asciiSpaceBit uint8 = 1 << 1
+)
+
+// asciiCharClass classifies ASCII bytes for CommonMark emphasis flanking and
+// backslash escapes without calling unicode.Is* or strings.IndexByte.
+var asciiCharClass = [256]uint8{
+	'\t': asciiSpaceBit,
+	'\n': asciiSpaceBit,
+	'\f': asciiSpaceBit,
+	'\r': asciiSpaceBit,
+	' ':  asciiSpaceBit,
+
+	'!':  asciiPunctBit,
+	'"':  asciiPunctBit,
+	'#':  asciiPunctBit,
+	'$':  asciiPunctBit,
+	'%':  asciiPunctBit,
+	'&':  asciiPunctBit,
+	'\'': asciiPunctBit,
+	'(':  asciiPunctBit,
+	')':  asciiPunctBit,
+	'*':  asciiPunctBit,
+	'+':  asciiPunctBit,
+	',':  asciiPunctBit,
+	'-':  asciiPunctBit,
+	'.':  asciiPunctBit,
+	'/':  asciiPunctBit,
+	':':  asciiPunctBit,
+	';':  asciiPunctBit,
+	'<':  asciiPunctBit,
+	'=':  asciiPunctBit,
+	'>':  asciiPunctBit,
+	'?':  asciiPunctBit,
+	'@':  asciiPunctBit,
+	'[':  asciiPunctBit,
+	'\\': asciiPunctBit,
+	']':  asciiPunctBit,
+	'^':  asciiPunctBit,
+	'_':  asciiPunctBit,
+	'`':  asciiPunctBit,
+	'{':  asciiPunctBit,
+	'|':  asciiPunctBit,
+	'}':  asciiPunctBit,
+	'~':  asciiPunctBit,
+}
+
 func isASCIIPunct(c byte) bool {
-	return strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", c) >= 0
+	return asciiCharClass[c]&asciiPunctBit != 0
 }

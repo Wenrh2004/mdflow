@@ -1,6 +1,8 @@
 package mdflow_test
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -88,5 +90,88 @@ func TestParserWithChains(t *testing.T) {
 	}
 	if base.With() != base {
 		t.Fatal("With() with no options should return the receiver")
+	}
+}
+
+func TestWriterShortWriteIsSticky(t *testing.T) {
+	for _, method := range []string{"Write", "WriteString"} {
+		dst := &failingSink{method: method}
+		var out io.Writer = dst
+		if method == "Write" {
+			out = struct{ io.Writer }{dst}
+		}
+		w := mdflow.New().NewWriter(out)
+		if n, err := w.WriteString("one\n\n"); n != 0 || !errors.Is(err, io.ErrShortWrite) {
+			t.Fatalf("%s: got %d, %v", method, n, err)
+		}
+		if err := w.Close(); !errors.Is(err, io.ErrShortWrite) || dst.after != 0 {
+			t.Fatalf("%s: Close %v, writes after error %d", method, err, dst.after)
+		}
+	}
+}
+
+func TestWriterDeltasAndPreview(t *testing.T) {
+	p := mdflow.New(mdflow.WithHeadingIDs())
+	chunks := []string{"# 你\r", "\n# 你\n\n[a][x]", "\n\n# 你\n\n", "[x]: /url\r", "\n\n*end"}
+	for _, parser := range []*mdflow.Parser{p, p.Map(func(e mdflow.Event) mdflow.Event { return e })} {
+		var dst bytes.Buffer
+		w := parser.NewWriter(&dst, mdflow.SpeculativeTail())
+		s := parser.Stream(mdflow.SpeculativeTail())
+		var committed strings.Builder
+		for _, chunk := range chunks {
+			n, err := w.WriteString(chunk)
+			if n != len(chunk) || err != nil {
+				t.Fatalf("WriteString(%q) = %d, %v", chunk, n, err)
+			}
+			committed.WriteString(s.Feed(chunk))
+			if got, want := w.Provisional(), s.Provisional(); got != want {
+				t.Fatalf("preview after %q = %q, want %q", chunk, got, want)
+			}
+			if got := dst.String(); got != committed.String() {
+				t.Fatalf("committed after %q = %q, want %q", chunk, got, committed.String())
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := dst.String(), parser.HTML(strings.Join(chunks, "")); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}
+
+type retainedStrings []string
+
+func (s *retainedStrings) Write([]byte) (int, error) { return 0, errors.New("expected WriteString") }
+func (s *retainedStrings) WriteString(v string) (int, error) {
+	*s = append(*s, v)
+	return len(v), nil
+}
+
+func TestWriterStringOwnership(t *testing.T) {
+	var out retainedStrings
+	w := mdflow.New().NewWriter(&out)
+	for _, src := range []string{"# a\n# b\n", "# c\n", "tail"} {
+		if _, err := w.WriteString(src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 3 || out[0] != "<h1>a</h1>\n<h1>b</h1>\n" || out[1] != "<h1>c</h1>\n" || out[2] != "<p>tail</p>\n" {
+		t.Fatalf("retained deltas = %q", out)
+	}
+}
+
+func TestWriterPreservesBufferedStringWrites(t *testing.T) {
+	dst := &failingSink{method: "WriteString", err: errors.New("string rejected")}
+	buf := bufio.NewWriterSize(dst, 4)
+	w := mdflow.New().NewWriter(buf)
+	if _, err := w.WriteString("one\n\n"); !errors.Is(err, dst.err) {
+		t.Fatalf("buffered WriteString = %v, want %v", err, dst.err)
+	}
+	if err := w.Close(); !errors.Is(err, dst.err) || dst.after != 0 {
+		t.Fatalf("Close = %v, later writes = %d", err, dst.after)
 	}
 }

@@ -129,7 +129,7 @@ func (setextHeadingRule) openBlockLine(s *BlockState, line blockLine) bool {
 	joined := joinLines(lines)
 	content := s.stripReferenceDefinitions(joined)
 	s.leaf = nil // consume the paragraph without emitting it
-	s.releaseLeafSlot(lines)
+	s.releaseLeafSlot()
 	if content == "" {
 		// The preceding paragraph consisted only of definitions. They are now
 		// registered, but there is no paragraph for this line to underline; let
