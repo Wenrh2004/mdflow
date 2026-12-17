@@ -58,6 +58,12 @@ func scanCharacterReference(src string) (value string, n int, ok bool) {
 // spelling also prevents one expansion from being interpreted a second time.
 // Inputs without an escape or valid reference are returned unchanged.
 func unescapeSource(src string) string {
+	if src == "" {
+		return ""
+	}
+	if len(src) >= 16 && strings.IndexByte(src, '\\') < 0 && strings.IndexByte(src, '&') < 0 {
+		return src
+	}
 	search, last := 0, 0
 	changed := false
 	var out strings.Builder

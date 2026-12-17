@@ -42,7 +42,7 @@ const ctxCheckLines = 1 << 10
 // the HTML rendered up to that point together with ctx.Err().
 func (p *Parser) HTMLContext(ctx context.Context, src string) (string, error) {
 	var b strings.Builder
-	b.Grow(len(src) + len(src)/2)
+	b.Grow(htmlCapHint(src))
 	err := p.renderToContext(ctx, &b, src)
 	return b.String(), err
 }

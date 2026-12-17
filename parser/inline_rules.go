@@ -317,11 +317,6 @@ type autolinkScanCache struct {
 	noClose bool
 }
 
-func (c *autolinkScanCache) reset() {
-	c.close = noInlineIndex
-	c.noClose = false
-}
-
 func (s *InlineState) nextAutolinkClose(from int) (int, bool) {
 	cache := &s.autolink
 	if cache.close >= from {
@@ -367,6 +362,11 @@ func (emphasisRule) Match(s *InlineState) bool {
 	} else {
 		canOpen, canClose = scanEmphasisFlanking(src, i, n, c, s.parser.emphasisPolicy)
 	}
+	if !canOpen && !canClose {
+		s.addSource(i, i+n)
+		s.pos += n
+		return true
+	}
 	s.addDelimiter(c, n, canOpen, canClose)
 	s.pos += n
 	return true
@@ -381,7 +381,7 @@ func (emphasisPost) process(s *InlineState) int {
 	} else {
 		work += s.clearDelimiters(noInlineIndex)
 	}
-	if s.parser.emphasisPolicy == EmphasisPolicyGFM029 {
+	if s.parser.emphasisPolicy == EmphasisPolicyGFM029 && s.strongOpens >= 2 {
 		work += s.flattenNestedStrong()
 	}
 	return work

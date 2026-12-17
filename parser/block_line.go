@@ -120,23 +120,83 @@ func (l blockLine) leadingIndent() int {
 	}
 }
 
+// consumeLeadingUpTo3 consumes leading spaces and tabs up to 3 visual columns.
+// If indentation reaches 4 or more columns, it stops without splitting a tab
+// and returns ok == false.
+func (l blockLine) consumeLeadingUpTo3() (rest blockLine, indent int, ok bool) {
+	if l.pad > 0 {
+		indent = int(l.pad)
+		l.column += indent
+		l.pad = 0
+		if indent > 3 {
+			return l, indent, false
+		}
+	}
+	for l.off < len(l.raw) {
+		switch l.raw[l.off] {
+		case ' ':
+			l.off++
+			l.column++
+			indent++
+			if indent > 3 {
+				return l, indent, false
+			}
+		case '\t':
+			width := tabWidth(l.column)
+			l.off++
+			l.column += width
+			indent += width
+			if indent > 3 {
+				return l, indent, false
+			}
+		default:
+			return l, indent, true
+		}
+	}
+	return l, indent, true
+}
+
+// leadRest strips leading spaces and tabs in one pass, returning the
+// remainder, visual indentation consumed, and the dispatch byte (0 for blank
+// lines or non-space/non-tab whitespace such as \v, \f, or Unicode space).
+func (l blockLine) leadRest() (rest blockLine, indent int, first byte) {
+	if l.pad > 0 {
+		indent = int(l.pad)
+		l.column += indent
+		l.pad = 0
+	}
+	for l.off < len(l.raw) {
+		switch l.raw[l.off] {
+		case ' ':
+			l.off++
+			l.column++
+			indent++
+		case '\t':
+			width := tabWidth(l.column)
+			l.off++
+			l.column += width
+			indent += width
+		default:
+			c := l.raw[l.off]
+			if c < utf8.RuneSelf {
+				if c == '\v' || c == '\f' {
+					return l, indent, 0
+				}
+			} else if r, _ := utf8.DecodeRuneInString(l.raw[l.off:]); unicode.IsSpace(r) {
+				return l, indent, 0
+			}
+			return l, indent, c
+		}
+	}
+	return l, indent, 0
+}
+
 // lead reports CommonMark indentation and the byte used for rule dispatch.
 // Zero means no reliable marker. Some extensions trim more than spaces
 // and tabs, so they must still see a line beginning with other whitespace.
 func (l blockLine) lead() (indent int, first byte) {
-	indent = l.leadingIndent()
-	rest := l.consumeIndent(indent)
-	if c, ok := rest.peek(); ok {
-		if c < utf8.RuneSelf {
-			if c == '\v' || c == '\f' {
-				return indent, 0
-			}
-		} else if r, _ := utf8.DecodeRuneInString(rest.Text()); unicode.IsSpace(r) {
-			return indent, 0
-		}
-		return indent, c
-	}
-	return indent, 0
+	_, indent, first = l.leadRest()
+	return indent, first
 }
 
 func (l blockLine) blank() bool {

@@ -31,9 +31,17 @@ func (set *blockStartSet) mayStart(indent int, first byte) bool {
 	return first == 0 || indent >= 4 || set[first/64]&(uint64(1)<<(first%64)) != 0
 }
 
+type compiledInterruptor struct {
+	start  blockStartSet
+	block  blockParagraphInterruptor
+	public ParagraphInterruptor
+}
+
 // regionIndex is the start-byte summary of every registered block rule.
 type regionIndex struct {
 	containers, leaves []blockStartSet
+	interruptSet       blockStartSet
+	interruptRules     []compiledInterruptor
 	structural         [256]bool
 	opaque             [256]bool
 	rewrite            [256]bool
@@ -76,17 +84,35 @@ func (idx *regionIndex) add(rule any) (set blockStartSet) {
 	return set
 }
 
+func (idx *regionIndex) addInterruptor(rule any, set blockStartSet) {
+	if b, ok := rule.(blockParagraphInterruptor); ok {
+		idx.interruptRules = append(idx.interruptRules, compiledInterruptor{start: set, block: b})
+	} else if p, ok := rule.(ParagraphInterruptor); ok {
+		idx.interruptRules = append(idx.interruptRules, compiledInterruptor{start: set, public: p})
+	} else {
+		return
+	}
+	for i := range idx.interruptSet {
+		idx.interruptSet[i] |= set[i]
+	}
+}
+
 func (c *RuleSet) rebuildRegion() {
 	idx := regionIndex{
-		containers: c.region.containers[:0],
-		leaves:     c.region.leaves[:0],
-		rewriters:  c.region.rewriters[:0],
+		containers:     c.region.containers[:0],
+		leaves:         c.region.leaves[:0],
+		interruptRules: c.region.interruptRules[:0],
+		rewriters:      c.region.rewriters[:0],
 	}
 	for _, rule := range c.containerRules {
-		idx.containers = append(idx.containers, idx.add(rule))
+		set := idx.add(rule)
+		idx.containers = append(idx.containers, set)
+		idx.addInterruptor(rule, set)
 	}
 	for _, rule := range c.leafRules {
-		idx.leaves = append(idx.leaves, idx.add(rule))
+		set := idx.add(rule)
+		idx.leaves = append(idx.leaves, set)
+		idx.addInterruptor(rule, set)
 	}
 	c.region = idx
 }
@@ -135,10 +161,10 @@ func (c *RuleSet) ClassifyDocumentLine(line string, inParagraph bool) (kind Regi
 		return RegionMachine, 0, ""
 	}
 	bl := newBlockLine(line)
-	if bl.blank() {
+	rest, indent, first := bl.leadRest()
+	if rest.off >= len(rest.raw) {
 		return RegionBlank, 0, ""
 	}
-	indent, first := bl.lead()
 	// Indented code cannot interrupt a paragraph. At the start of a block,
 	// four columns of indentation are a code block.
 	if first == 0 || (!inParagraph && indent >= 4) {
@@ -148,8 +174,10 @@ func (c *RuleSet) ClassifyDocumentLine(line string, inParagraph bool) (kind Regi
 		return RegionMachine, 0, ""
 	}
 	if first == '#' && !c.region.hashBlocked {
-		if lvl, text, ok := parseATXHeadingLine(bl); ok {
-			return RegionATX, lvl, text
+		if indent <= 3 {
+			if lvl, text, ok := parseATXHeadingText(rest.Text()); ok {
+				return RegionATX, lvl, text
+			}
 		}
 		return RegionPlain, 0, ""
 	}
@@ -157,7 +185,7 @@ func (c *RuleSet) ClassifyDocumentLine(line string, inParagraph bool) (kind Regi
 		// A marker byte is not always that block: "-not" continues a paragraph,
 		// while "- item" interrupts it. Rewriters (setext, tables) are not
 		// paragraph text either.
-		if inParagraph && !c.region.opaque[first] && !c.lineInterrupts(bl) && !c.mightRewrite(bl) {
+		if inParagraph && !c.region.opaque[first] && !c.lineInterruptsLead(bl, indent, first) && !c.mightRewriteLead(bl, first) {
 			return RegionPlain, 0, ""
 		}
 		return RegionMachine, 0, ""
@@ -172,26 +200,49 @@ func (c *RuleSet) RewritesParagraph(line string) bool {
 	if !directSourceLine(line) {
 		return false
 	}
-	return c.mightRewrite(newBlockLine(line))
+	bl := newBlockLine(line)
+	_, first := bl.lead()
+	return c.mightRewriteLead(bl, first)
 }
 
 func (c *RuleSet) lineInterrupts(line blockLine) bool {
-	for _, rule := range c.containerRules {
-		if interruptsParagraph(rule, line) {
-			return true
-		}
+	indent, first := line.lead()
+	return c.lineInterruptsLead(line, indent, first)
+}
+
+func (c *RuleSet) lineInterruptsLead(line blockLine, indent int, first byte) bool {
+	if !c.region.interruptSet.mayStart(indent, first) {
+		return false
 	}
-	for _, rule := range c.leafRules {
-		if interruptsParagraph(rule, line) {
-			return true
+	var pub Line
+	havePub := false
+	for i := range c.region.interruptRules {
+		it := &c.region.interruptRules[i]
+		if !it.start.mayStart(indent, first) {
+			continue
+		}
+		if it.block != nil {
+			if it.block.interruptsParagraphBlockLine(line) {
+				return true
+			}
+		} else {
+			if !havePub {
+				pub = line.public()
+				havePub = true
+			}
+			if it.public.InterruptsParagraph(pub) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-func (c *RuleSet) mightRewrite(line blockLine) bool {
-	_, first := line.lead()
+func (c *RuleSet) mightRewriteLead(line blockLine, first byte) bool {
 	if first != 0 && !c.region.rewrite[first] {
+		return false
+	}
+	if len(c.region.rewriters) == 0 {
 		return false
 	}
 	pub := line.public()

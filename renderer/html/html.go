@@ -60,8 +60,7 @@ type Renderer struct {
 // NewRenderer builds the default HTML renderer.
 func NewRenderer() *Renderer {
 	return &Renderer{
-		overrides: make(map[token.Node]renderer.InlineRenderFunc),
-		XHTML:     true,
+		XHTML: true,
 	}
 }
 
@@ -81,6 +80,9 @@ var (
 // OverrideNode replaces how a built-in inline node type renders (e.g. adding
 // rel="nofollow" to every link). It implements [renderer.NodeOverrider].
 func (h *Renderer) OverrideNode(node token.Node, fn renderer.InlineRenderFunc) {
+	if h.overrides == nil {
+		h.overrides = make(map[token.Node]renderer.InlineRenderFunc)
+	}
 	h.overrides[node] = fn
 }
 
@@ -158,9 +160,19 @@ func put[T any](s []T, tag token.Tag, v T) []T {
 // Clone copies the dispatch tables so a derived parser can register overrides
 // without the original seeing them. It implements [renderer.Cloner].
 func (h *Renderer) Clone() renderer.Renderer {
-	out := &Renderer{
-		overrides:          make(map[token.Node]renderer.InlineRenderFunc, len(h.overrides)),
-		leafOverrides:      make(map[token.Node]renderer.LeafRenderFunc, len(h.leafOverrides)),
+	var overrides map[token.Node]renderer.InlineRenderFunc
+	if len(h.overrides) > 0 {
+		overrides = make(map[token.Node]renderer.InlineRenderFunc, len(h.overrides))
+		maps.Copy(overrides, h.overrides)
+	}
+	var leafOverrides map[token.Node]renderer.LeafRenderFunc
+	if len(h.leafOverrides) > 0 {
+		leafOverrides = make(map[token.Node]renderer.LeafRenderFunc, len(h.leafOverrides))
+		maps.Copy(leafOverrides, h.leafOverrides)
+	}
+	return &Renderer{
+		overrides:          overrides,
+		leafOverrides:      leafOverrides,
 		custom:             slices.Clone(h.custom),
 		customLeaf:         slices.Clone(h.customLeaf),
 		customCont:         slices.Clone(h.customCont),
@@ -170,16 +182,15 @@ func (h *Renderer) Clone() renderer.Renderer {
 		HeadingAnchors:     h.HeadingAnchors,
 		headingSlugFilters: slices.Clone(h.headingSlugFilters),
 	}
-	maps.Copy(out.overrides, h.overrides)
-	maps.Copy(out.leafOverrides, h.leafOverrides)
-	return out
 }
 
 // RenderLeaf implements Renderer.
 func (h *Renderer) RenderLeaf(w renderer.Writer, leaf token.Leaf, inlines []token.Inline) {
-	if fn := h.leafOverrides[leaf.Node]; fn != nil {
-		fn(w, leaf, inlines, h)
-		return
+	if len(h.leafOverrides) > 0 {
+		if fn := h.leafOverrides[leaf.Node]; fn != nil {
+			fn(w, leaf, inlines, h)
+			return
+		}
 	}
 	switch leaf.Node {
 	case token.Heading:
@@ -342,9 +353,11 @@ func (h *Renderer) RenderContainer(w renderer.Writer, ev token.BlockEvent) {
 func (h *Renderer) RenderInlines(w renderer.Writer, toks []token.Inline) {
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if fn, ok := h.overrides[t.Node]; ok {
-			fn(w, t)
-			continue
+		if len(h.overrides) > 0 {
+			if fn, ok := h.overrides[t.Node]; ok {
+				fn(w, t)
+				continue
+			}
 		}
 		switch t.Node {
 		case token.Text:
@@ -483,29 +496,43 @@ func pick(cond bool, yes, no string) string {
 	return no
 }
 
+var htmlEscapeTable = [256]uint8{
+	'&': 1,
+	'<': 1,
+	'>': 1,
+	'"': 1,
+}
+
 // writeEscaped streams CommonMark's four HTML escapes without allocating an
 // intermediate escaped string.
 func writeEscaped(w renderer.Writer, s string) {
 	start := 0
-	for i := 0; i < len(s); i++ {
-		var escaped string
-		switch s[i] {
-		case '&':
-			escaped = "&amp;"
-		case '<':
-			escaped = "&lt;"
-		case '>':
-			escaped = "&gt;"
-		case '"':
-			escaped = "&quot;"
-		default:
-			continue
+	i := 0
+	for i < len(s) {
+		for i+4 <= len(s) && (htmlEscapeTable[s[i]]|htmlEscapeTable[s[i+1]]|htmlEscapeTable[s[i+2]]|htmlEscapeTable[s[i+3]]) == 0 {
+			i += 4
+		}
+		for i < len(s) && htmlEscapeTable[s[i]] == 0 {
+			i++
+		}
+		if i >= len(s) {
+			break
 		}
 		if start < i {
 			w.WriteString(s[start:i])
 		}
-		w.WriteString(escaped)
-		start = i + 1
+		switch s[i] {
+		case '&':
+			w.WriteString("&amp;")
+		case '<':
+			w.WriteString("&lt;")
+		case '>':
+			w.WriteString("&gt;")
+		case '"':
+			w.WriteString("&quot;")
+		}
+		i++
+		start = i
 	}
 	if start < len(s) {
 		w.WriteString(s[start:])

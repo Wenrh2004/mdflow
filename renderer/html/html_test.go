@@ -1,6 +1,7 @@
 package html_test
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -127,5 +128,142 @@ func TestCommonMarkURLEscaping(t *testing.T) {
 				t.Fatalf("RenderInlines(Dest: %q) = %q, want %q", tc.dest, got.String(), want)
 			}
 		})
+	}
+}
+
+func TestRendererLazyOverridesAndClone(t *testing.T) {
+	if got := testing.AllocsPerRun(100, func() {
+		r := mdhtml.NewRenderer()
+		_ = r.AllowsDirectPlainBlocks()
+	}); got > 1 {
+		t.Fatalf("NewRenderer() allocated %v times, want <= 1 (no empty override maps)", got)
+	}
+
+	base := mdhtml.NewRenderer()
+	if got := testing.AllocsPerRun(100, func() {
+		c := base.Clone().(*mdhtml.Renderer)
+		_ = c.AllowsIncrementalBlocks()
+	}); got > 1 {
+		t.Fatalf("Clone() without overrides allocated %v times, want <= 1 (no empty override maps)", got)
+	}
+
+	toks := []token.Inline{{Node: token.Text, Text: "plain text"}}
+	var buf bytes.Buffer
+	buf.Grow(64)
+	if got := testing.AllocsPerRun(100, func() {
+		buf.Reset()
+		base.RenderInlines(&buf, toks)
+	}); got != 0 {
+		t.Fatalf("RenderInlines(plain) allocated %v times, want 0", got)
+	}
+
+	derived := base.Clone().(*mdhtml.Renderer)
+	derived.OverrideNode(token.Text, func(w renderer.Writer, tok token.Inline) {
+		w.WriteString("[" + tok.Text + "]")
+	})
+
+	buf.Reset()
+	base.RenderInlines(&buf, toks)
+	if got := buf.String(); got != "plain text" {
+		t.Fatalf("base mutated by derived override: got %q", got)
+	}
+
+	buf.Reset()
+	derived.RenderInlines(&buf, toks)
+	if got := buf.String(); got != "[plain text]" {
+		t.Fatalf("derived override: got %q, want %q", got, "[plain text]")
+	}
+
+	derived2 := derived.Clone().(*mdhtml.Renderer)
+	derived2.OverrideNode(token.Emph, func(w renderer.Writer, tok token.Inline) {
+		if tok.Close {
+			w.WriteString("</i>")
+		} else {
+			w.WriteString("<i>")
+		}
+	})
+	emphToks := []token.Inline{
+		{Node: token.Emph},
+		{Node: token.Text, Text: "x"},
+		{Node: token.Emph, Close: true},
+	}
+	buf.Reset()
+	derived.RenderInlines(&buf, emphToks)
+	if got := buf.String(); got != "<em>[x]</em>" {
+		t.Fatalf("derived affected by derived2: got %q", got)
+	}
+	buf.Reset()
+	derived2.RenderInlines(&buf, emphToks)
+	if got := buf.String(); got != "<i>[x]</i>" {
+		t.Fatalf("derived2: got %q", got)
+	}
+}
+
+func referenceEscapeHTML(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '"':
+			b.WriteString("&quot;")
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func TestWriteEscapedLengthsAndOffsets(t *testing.T) {
+	var buf strings.Builder
+	buf.Grow(128)
+	base := "abcdefghijklmnopqrstuvwxyz012345"
+
+	for n := 0; n <= 24; n++ {
+		s := base[:n]
+		buf.Reset()
+		mdhtml.WriteEscaped(&buf, s)
+		if got := buf.String(); got != s {
+			t.Fatalf("len=%d unescaped: got %q, want %q", n, got, s)
+		}
+		for _, special := range []byte{'&', '<', '>', '"'} {
+			for pos := 0; pos < n; pos++ {
+				in := s[:pos] + string(special) + s[pos+1:]
+				buf.Reset()
+				mdhtml.WriteEscaped(&buf, in)
+				want := referenceEscapeHTML(in)
+				if got := buf.String(); got != want {
+					t.Fatalf("len=%d pos=%d special=%q: got %q, want %q", n, pos, special, got, want)
+				}
+			}
+		}
+	}
+
+	for _, in := range []string{
+		`&<>"`,
+		`&&<<>>""`,
+		`a&b<c>d"e'f`,
+		`0123&4567<89ab>cdef"ghij`,
+		`UTF-8 日本語 & <tag attr="val">'ok'`,
+	} {
+		buf.Reset()
+		mdhtml.WriteEscaped(&buf, in)
+		if want := referenceEscapeHTML(in); buf.String() != want {
+			t.Fatalf("input %q: got %q, want %q", in, buf.String(), want)
+		}
+	}
+
+	const allocSample = `0123456789abcdef&<>"0123456789`
+	var allocBuf bytes.Buffer
+	allocBuf.Grow(128)
+	if got := testing.AllocsPerRun(100, func() {
+		allocBuf.Reset()
+		mdhtml.WriteEscaped(&allocBuf, allocSample)
+	}); got != 0 {
+		t.Fatalf("WriteEscaped allocated %v times, want 0", got)
 	}
 }

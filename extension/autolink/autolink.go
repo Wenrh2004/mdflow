@@ -73,9 +73,33 @@ func (literalRule) NextTrigger(src string, from int) (pos, work int) {
 // MightMatch keeps letters, digits, and . _ + - from disabling the no-markup
 // fast path. A real autolink still contains '@', the literal "www.", or "://".
 func (literalRule) MightMatch(src string) bool {
-	return strings.IndexByte(src, '@') >= 0 ||
-		strings.Contains(src, "www.") ||
-		strings.Contains(src, "://")
+	if len(src) < 5 {
+		return false
+	}
+	if strings.IndexByte(src[1:len(src)-3], '@') >= 0 {
+		return true
+	}
+	if len(src) < 7 || strings.IndexByte(src[3:len(src)-1], '.') < 0 {
+		return false
+	}
+	if strings.Contains(src[:len(src)-3], "www.") {
+		return true
+	}
+	if len(src) < 9 {
+		return false
+	}
+	for pos := 3; pos < len(src)-5; {
+		off := strings.IndexByte(src[pos:len(src)-5], ':')
+		if off < 0 {
+			return false
+		}
+		colon := pos + off
+		if src[colon+1] == '/' && src[colon+2] == '/' {
+			return true
+		}
+		pos = colon + 1
+	}
+	return false
 }
 
 func (literalRule) Match(s *parser.InlineState) bool {
@@ -101,13 +125,17 @@ func matchLiteral(s *parser.InlineState, src string, i int) (text, dest string, 
 		s.AddWork(1)
 		return "", "", 0
 	}
-	if n := wwwLen(s, src, i); n > 0 {
-		text = src[i : i+n]
-		return text, "http://" + text, n
-	}
-	if n := urlLen(s, src, i); n > 0 {
-		text = src[i : i+n]
-		return text, text, n
+	switch src[i] {
+	case 'w':
+		if n := wwwLen(s, src, i); n > 0 {
+			text = src[i : i+n]
+			return text, "http://" + text, n
+		}
+	case 'h', 'H', 'f', 'F':
+		if n := urlLen(s, src, i); n > 0 {
+			text = src[i : i+n]
+			return text, text, n
+		}
 	}
 	if s.IsInLinkLabel() {
 		s.AddWork(1)
@@ -135,11 +163,10 @@ func isAutolinkBoundary(src string, i int) bool {
 }
 
 func wwwLen(s *parser.InlineState, src string, i int) int {
-	const prefix = "www."
-	if !strings.HasPrefix(src[i:], prefix) {
+	if len(src)-i < 4 || src[i] != 'w' || src[i+1] != 'w' || src[i+2] != 'w' || src[i+3] != '.' {
 		return 0
 	}
-	domainEnd := scanDomain(s, src, i+len(prefix))
+	domainEnd := scanDomain(s, src, i+4)
 	if domainEnd == 0 {
 		return 0
 	}
@@ -168,12 +195,15 @@ func urlLen(s *parser.InlineState, src string, i int) int {
 
 func schemeLen(src string, i int) int {
 	rest := src[i:]
+	if len(rest) < 6 {
+		return 0
+	}
 	switch {
-	case hasSchemePrefix(rest, "https://"):
+	case len(rest) >= 8 && rest[5] == ':' && hasSchemePrefix(rest, "https://"):
 		return 8
-	case hasSchemePrefix(rest, "http://"):
+	case len(rest) >= 7 && rest[4] == ':' && hasSchemePrefix(rest, "http://"):
 		return 7
-	case hasSchemePrefix(rest, "ftp://"):
+	case rest[3] == ':' && hasSchemePrefix(rest, "ftp://"):
 		return 6
 	default:
 		return 0
@@ -237,7 +267,7 @@ func scanDomain(s *parser.InlineState, src string, i int) int {
 	if nseg < 2 || i == start {
 		return 0
 	}
-	if strings.ContainsRune(prev, '_') || strings.ContainsRune(last, '_') {
+	if strings.IndexByte(prev, '_') >= 0 || strings.IndexByte(last, '_') >= 0 {
 		prior := s.Memo(invalidDomainTag, func() parser.InlineMemo { return &invalidDomain{} }).(*invalidDomain)
 		prior.start, prior.end = start, i
 		return 0
@@ -264,13 +294,13 @@ func isPathEnd(c byte) bool {
 // trimURL applies extended autolink path validation: strip trailing
 // punctuation, unmatched closing parentheses, and trailing entity references.
 func trimURL(src string, start, end int) int {
-	open, close := 0, 0
+	opens, closes := 0, 0
 	for i := start; i < end; i++ {
 		switch src[i] {
 		case '(':
-			open++
+			opens++
 		case ')':
-			close++
+			closes++
 		}
 	}
 	for end > start {
@@ -278,10 +308,10 @@ func trimURL(src string, start, end int) int {
 		case '?', '!', '.', ',', ':', '*', '_', '~':
 			end--
 		case ')':
-			if close <= open {
+			if closes <= opens {
 				return end
 			}
-			close--
+			closes--
 			end--
 		case ';':
 			j := end - 2

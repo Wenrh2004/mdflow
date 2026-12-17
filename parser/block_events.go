@@ -213,7 +213,7 @@ func (s *BlockState) closeLeaf() {
 	lf := s.leaf
 	s.leaf = nil
 	if lf.kind == leafDiscarded {
-		s.releaseLeafSlot(lf.lines)
+		s.releaseLeafSlot()
 		return
 	}
 	if fn := s.rules.finalisers[lf.tag]; fn != nil {
@@ -222,7 +222,7 @@ func (s *BlockState) closeLeaf() {
 			s.previewTail = nil
 			s.seq += tail.events
 			s.rules.previews[lf.tag](lines, lf.scratch, tail.cursor, true, s.emit)
-			s.releaseLeafSlot(lines)
+			s.releaseLeafSlot()
 			return
 		}
 		if p := s.positions; p != nil {
@@ -233,7 +233,7 @@ func (s *BlockState) closeLeaf() {
 			p.endFinalise()
 		}
 		if s.leaf == nil {
-			s.releaseLeafSlot(lines)
+			s.releaseLeafSlot()
 		}
 		return
 	}
@@ -245,20 +245,19 @@ func (s *BlockState) closeLeaf() {
 			if p := s.positions; p != nil {
 				p.extendContainer(p.leafEnd)
 			}
-			s.releaseLeafSlot(lf.lines)
+			s.releaseLeafSlot()
 			return
 		}
 	}
 	if p := s.positions; p != nil {
 		p.next = p.closedLeaf(leaf, length-len(leaf.Content), lf.pendingBlank)
 	}
-	s.releaseLeafSlot(lf.lines)
+	s.releaseLeafSlot()
 	s.emit(token.BlockEvent{Type: token.LeafBlock, Leaf: leaf})
 }
 
-func (s *BlockState) releaseLeafSlot(lines []string) {
-	clear(lines)
-	s.leafStore = openLeaf{lines: lines[:0], blankFrom: -1}
+func (s *BlockState) releaseLeafSlot() {
+	s.leafStore.reset(0, token.NoTag)
 }
 
 // stripReferenceDefinitions removes the maximal leading definition prefix of
@@ -299,12 +298,35 @@ func (s *BlockState) buildLeaf(lf *openLeaf) token.Leaf {
 			lines = lines[:len(lines)-lf.pendingBlank]
 		}
 		if len(lines) > 0 {
-			leaf.Content = joinLines(lines) + "\n"
+			leaf.Content = joinLinesNewline(lines)
 		}
 	case lf.node == token.Paragraph, lf.node == token.Heading:
 		leaf.Content = joinLines(lf.lines)
 	}
 	return leaf
+}
+
+// joinLinesNewline joins lines with trailing newlines in a single allocation,
+// matching joinLines(lines) + "\n" for non-empty slices.
+func joinLinesNewline(lines []string) string {
+	switch len(lines) {
+	case 0:
+		return ""
+	case 1:
+		return lines[0] + "\n"
+	default:
+		n := len(lines)
+		for _, line := range lines {
+			n += len(line)
+		}
+		var b strings.Builder
+		b.Grow(n)
+		for _, line := range lines {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
 }
 
 // joinLines avoids strings.Join's extra work for the overwhelmingly common
@@ -358,11 +380,10 @@ func (s *BlockState) cloneTail(held, lines int) *BlockState {
 
 // isClosingFence recognises the closing fence of the open code block.
 func (s *BlockState) isClosingFence(line blockLine) bool {
-	ind := line.leadingIndent()
-	if ind > 3 {
+	rest, _, ok := line.consumeLeadingUpTo3()
+	if !ok {
 		return false
 	}
-	rest := line.consumeIndent(ind)
 	r := rest.trimRightSpaceTab()
 	if len(r) < s.leaf.fenceLen {
 		return false

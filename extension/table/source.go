@@ -30,15 +30,18 @@ func finalisePositionedTable(s *parser.BlockState, header string, body, rest []s
 
 func emitPositionedRow(s *parser.BlockState, row string, line int, aligns []token.Align) {
 	// Skip block indentation. Keep the pipes and spacing between cells.
-	rowStart := len(row) - len(strings.TrimLeft(row, " \t"))
+	rowStart := 0
+	for rowStart < len(row) && (row[rowStart] == ' ' || row[rowStart] == '\t') {
+		rowStart++
+	}
 	s.SetAccumulatorSlice(line, rowStart, len(row), nil)
 	s.Emit(token.BlockEvent{Type: token.OpenBlock, Container: token.CustomContainer, Tag: tableRowTag})
-	cells := splitRow(nil, row)
+	var cellBuf [8]string
+	cells := splitRow(cellBuf[:0], row)
 	// Same trim as splitRow. Unicode spaces such as NBSP stay in the cell;
 	// skipping them here makes the cell search start past the bytes it looks for.
-	visible := strings.TrimLeft(row, " \t")
-	cursor := len(row) - len(visible)
-	if strings.HasPrefix(visible, "|") {
+	cursor := rowStart
+	if cursor < len(row) && row[cursor] == '|' {
 		cursor++
 	}
 	for i, align := range aligns {

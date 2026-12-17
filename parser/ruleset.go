@@ -336,7 +336,7 @@ func (c *RuleSet) registerInlineRule(r InlineRule, prepend bool) {
 		c.inline.bypass = append(c.inline.bypass, probe)
 	} else {
 		for _, t := range triggers {
-			c.inline.blocksFastPath[t] = true
+			c.inline.blocksFastPath[t] = 1
 		}
 	}
 	for _, t := range triggers {

@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/Wenrh2004/mdflow/token"
 )
@@ -137,5 +138,117 @@ func TestNestedImageBracketWorkScalesLinearly(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestASCIIEmphasisClassTable(t *testing.T) {
+	if len(asciiBytes) != 256 {
+		t.Fatalf("len(asciiBytes) = %d, want 256", len(asciiBytes))
+	}
+	for i := range 256 {
+		b := byte(i)
+		if asciiBytes[i] != b {
+			t.Fatalf("asciiBytes[%d] = %d, want %d", i, asciiBytes[i], b)
+		}
+		if i < 128 {
+			r := rune(b)
+			wantPunct := unicode.IsPunct(r) || unicode.IsSymbol(r)
+			if got := isASCIIPunct(b); got != wantPunct {
+				t.Errorf("isASCIIPunct(%#x) = %v, want %v", b, got, wantPunct)
+			}
+			wantSpace := isUnicodeWhitespace(r)
+			if got := asciiCharClass[b]&asciiSpaceBit != 0; got != wantSpace {
+				t.Errorf("asciiSpace(%#x) = %v, want %v", b, got, wantSpace)
+			}
+		} else if asciiCharClass[b] != 0 {
+			t.Errorf("asciiCharClass[%#x] = %d, want 0", b, asciiCharClass[b])
+		}
+	}
+}
+
+var ffDelimiterTag = token.NewTag("parser_test_ff_delimiter")
+
+type ffDelimiterRule struct{}
+
+func (ffDelimiterRule) Name() string     { return "ff_delimiter_test" }
+func (ffDelimiterRule) Triggers() []byte { return []byte{0xff} }
+func (ffDelimiterRule) Match(s *InlineState) bool {
+	n := runLength(s.Src(), s.Pos(), 0xff)
+	s.MarkDelimiter(n, ffDelimiterTag, false)
+	return true
+}
+
+func TestDelimiterTextRuns(t *testing.T) {
+	for _, ch := range []byte{0x00, '*', '_', '~', '!', 0x80, 0xfe, 0xff} {
+		for n := 1; n <= 10; n++ {
+			want := strings.Repeat(string([]byte{ch}), n)
+			if got := delimiterText(ch, n); got != want {
+				t.Errorf("delimiterText(%#x, %d) = %x, want %x", ch, n, got, want)
+			}
+		}
+	}
+	allocs := testing.AllocsPerRun(25, func() {
+		if delimiterText('*', 1) != "*" || delimiterText('*', 8) != "********" ||
+			delimiterText('_', 4) != "____" || delimiterText('~', 2) != "~~" ||
+			delimiterText(0xff, 1) != "\xff" {
+			t.Fatal("unexpected delimiterText mismatch")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("short delimiterText allocated %.0f times, want 0", allocs)
+	}
+
+	rules := New()
+	rules.AddInlineRule(ffDelimiterRule{})
+	for _, src := range []string{"\xffa", "\xff\xffa"} {
+		got := rules.Inline().Parse(src)
+		want := []token.Inline{{Node: token.Text, Text: src}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Parse(%x) = %#v, want %#v", src, got, want)
+		}
+	}
+}
+
+func TestGFMNestedStrongWithStrongOpensCounter(t *testing.T) {
+	rules := New()
+	rules.SetEmphasisPolicy(EmphasisPolicyGFM029)
+	inline := rules.Inline()
+
+	gotSingle := inline.Parse("**a**")
+	wantSingle := []token.Inline{
+		{Node: token.Strong},
+		{Node: token.Text, Text: "a"},
+		{Node: token.Strong, Close: true},
+	}
+	if !reflect.DeepEqual(gotSingle, wantSingle) {
+		t.Fatalf("Parse(**a**) = %#v, want %#v", gotSingle, wantSingle)
+	}
+
+	gotNested := inline.Parse("****a****")
+	wantNested := []token.Inline{
+		{Node: token.Strong},
+		{Node: token.Text, Text: "a"},
+		{Node: token.Strong, Close: true},
+	}
+	if !reflect.DeepEqual(gotNested, wantNested) {
+		t.Fatalf("Parse(****a****) = %#v, want %#v", gotNested, wantNested)
+	}
+}
+
+func TestUnescapeSourceFastPaths(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"", ""},
+		{"plain", "plain"},
+		{"https://example.com/a/b/c", "https://example.com/a/b/c"},
+		{`a\*b`, "a*b"},
+		{"https://example.com/a&amp;b", "https://example.com/a&b"},
+		{`https://example.com/a\*b`, "https://example.com/a*b"},
+	}
+	for _, tc := range cases {
+		if got := unescapeSource(tc.in); got != tc.want {
+			t.Errorf("unescapeSource(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

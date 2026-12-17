@@ -11,15 +11,27 @@ func scanEmphasisFlanking(src string, start, length int, delimiter byte, policy 
 	end := start + length
 	beforeSpace, beforePunct := true, false
 	if start > 0 {
-		r, _ := utf8.DecodeLastRuneInString(src[:start])
-		beforeSpace = isUnicodeWhitespace(r)
-		beforePunct = isEmphasisPunctuation(r, policy)
+		if b := src[start-1]; b < utf8.RuneSelf {
+			cls := asciiCharClass[b]
+			beforeSpace = cls&asciiSpaceBit != 0
+			beforePunct = cls&asciiPunctBit != 0
+		} else {
+			r, _ := utf8.DecodeLastRuneInString(src[:start])
+			beforeSpace = isUnicodeWhitespace(r)
+			beforePunct = isEmphasisPunctuation(r, policy)
+		}
 	}
 	afterSpace, afterPunct := true, false
 	if end < len(src) {
-		r, _ := utf8.DecodeRuneInString(src[end:])
-		afterSpace = isUnicodeWhitespace(r)
-		afterPunct = isEmphasisPunctuation(r, policy)
+		if b := src[end]; b < utf8.RuneSelf {
+			cls := asciiCharClass[b]
+			afterSpace = cls&asciiSpaceBit != 0
+			afterPunct = cls&asciiPunctBit != 0
+		} else {
+			r, _ := utf8.DecodeRuneInString(src[end:])
+			afterSpace = isUnicodeWhitespace(r)
+			afterPunct = isEmphasisPunctuation(r, policy)
+		}
 	}
 
 	leftFlanking := !afterSpace && (!afterPunct || beforeSpace || beforePunct)
@@ -156,6 +168,9 @@ func (s *InlineState) pairEmphasis(opener, closer *delimiter) {
 		use = 2
 		if opener.tag == token.NoTag {
 			tok.Node = token.Strong
+			if s.strongOpens < 2 {
+				s.strongOpens++
+			}
 		}
 	}
 

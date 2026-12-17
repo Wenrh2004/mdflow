@@ -18,26 +18,29 @@ func TestAcquireInlineStateDropsPooledResidue(t *testing.T) {
 	p := &InlineRules{}
 	marker := token.Inline{Node: token.Text, Text: "stale"}
 	dirty := &InlineState{
-		pos:              4,
+		inlineScalars: inlineScalars{
+			pos:             4,
+			waiting:         true,
+			sealLocal:       true,
+			hasTextBoundary: true,
+			speculative:     true,
+			strongOpens:     2,
+			work:            9,
+			imageDepth:      2,
+			textFrom:        4,
+			textEnd:         7,
+			head:            1,
+			tail:            1,
+			delimiterHead:   1,
+			delimiterTail:   1,
+			bracketTop:      1,
+			inactiveLinks:   1,
+			imageBangAt:     1,
+		},
 		src:              "old",
 		parsedTextStarts: map[*token.Inline]bool{&marker: true},
-		waiting:          true,
-		sealLocal:        true,
-		hasTextBoundary:  true,
-		speculative:      true,
-		work:             9,
-		imageDepth:       2,
 		positions:        &inlineSource{},
 		pending:          pendingReference{key: "old"},
-		textFrom:         4,
-		textEnd:          7,
-		head:             1,
-		tail:             1,
-		delimiterHead:    1,
-		delimiterTail:    1,
-		bracketTop:       1,
-		inactiveLinks:    1,
-		imageBangAt:      1,
 		items:            make([]inlineItem, 3, 8),
 		delimiters:       make([]delimiter, 2, 6),
 		brackets:         make([]bracket, 2, 5),
@@ -61,8 +64,8 @@ func TestAcquireInlineStateDropsPooledResidue(t *testing.T) {
 	if got.positions != nil || got.waiting || got.sealLocal || got.hasTextBoundary || got.speculative {
 		t.Fatalf("pooled flags leaked: positions=%v waiting=%v sealLocal=%v boundary=%v speculative=%v", got.positions, got.waiting, got.sealLocal, got.hasTextBoundary, got.speculative)
 	}
-	if got.pending != (pendingReference{}) || got.work != 0 || got.imageDepth != 0 || got.pos != 0 || got.textEnd != 0 {
-		t.Fatalf("pooled counters leaked: pending=%+v work=%d imageDepth=%d pos=%d textEnd=%d", got.pending, got.work, got.imageDepth, got.pos, got.textEnd)
+	if got.pending != (pendingReference{}) || got.work != 0 || got.imageDepth != 0 || got.pos != 0 || got.textEnd != 0 || got.strongOpens != 0 {
+		t.Fatalf("pooled counters leaked: pending=%+v work=%d imageDepth=%d pos=%d textEnd=%d strongOpens=%d", got.pending, got.work, got.imageDepth, got.pos, got.textEnd, got.strongOpens)
 	}
 	if got.src != "new" || got.textFrom != -1 || got.parser != p || got.refs != nil || got.document != nil {
 		t.Fatalf("acquire arguments not applied: src=%q textFrom=%d parser=%v refs=%v document=%v", got.src, got.textFrom, got.parser, got.refs, got.document)

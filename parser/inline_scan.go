@@ -30,11 +30,6 @@ type backtickScanCache struct {
 	frontier int
 }
 
-func (c *backtickScanCache) reset() {
-	c.frontier = 0
-	clear(c.byLength)
-}
-
 func (c backtickScanCache) clone() backtickScanCache {
 	cloned := backtickScanCache{frontier: c.frontier}
 	if len(c.byLength) == 0 {
@@ -72,16 +67,16 @@ func (s *InlineState) findBacktickClose(from, length int) (int, bool) {
 		start := scan + relative
 		run := runLength(s.src, start, '`')
 		s.work += relative + run
+		cache.frontier = start + run
+		if run == length {
+			return start, true
+		}
 		if cache.byLength == nil {
 			cache.byLength = make(map[int]backtickRunPositions)
 		}
 		positions := cache.byLength[run]
 		positions.starts = append(positions.starts, start)
 		cache.byLength[run] = positions
-		cache.frontier = start + run
-		if run == length {
-			return start, true
-		}
 		scan = cache.frontier
 	}
 	return 0, false

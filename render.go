@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"iter"
+	"math"
 	"strings"
 
 	"github.com/Wenrh2004/mdflow/internal/drive"
@@ -18,9 +19,39 @@ import (
 // HTML renders src to an HTML string.
 func (p *Parser) HTML(src string) string {
 	var b strings.Builder
-	b.Grow(len(src) + len(src)/2) // one reservation instead of repeated doubling
+	b.Grow(htmlCapHint(src))
 	p.renderTo(&b, src)
 	return b.String()
+}
+
+// htmlCapHint returns an O(1) initial capacity estimate for HTML output.
+// Plain prose stays at 1.5x so it never over-allocates, while documents whose
+// first 1024 bytes contain markup or table triggers reserve 1.75x to avoid a
+// late builder reallocation.
+func htmlCapHint(src string) int {
+	return capHintForSize(len(src), hasMarkupPrefix(src))
+}
+
+func capHintForSize(n int, dense bool) int {
+	extra := n / 2
+	if dense {
+		extra += n / 4
+	}
+	if n <= math.MaxInt-extra {
+		return n + extra
+	}
+	return n
+}
+
+func hasMarkupPrefix(src string) bool {
+	prefix := src[:min(len(src), 1024)]
+	for i := 0; i < len(prefix); i++ {
+		switch prefix[i] {
+		case '|', '`', '*', '[':
+			return true
+		}
+	}
+	return false
 }
 
 // Render streams src's HTML straight into w, never building a document-sized
